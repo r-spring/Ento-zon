@@ -189,10 +189,10 @@ expect truncated summarize 3 "$withheld and .rejected == 1 and .accepted == 0" <
 
 { usage 1 t1 e1 c1 $largest 0 0 5 1; usage 2 t1 e2 c2 $largest 0 0 5 1; } > "$scratch/in"
 expect overflow summarize 6 "$withheld and .reasons == [\"overflow\"]" < "$scratch/in"
-for ((i = 1; i <= 4097; i++)); do state $i "t$i" "e$i" 1 done 1; done > "$scratch/many"
-head -n 4096 "$scratch/many" > "$scratch/in"
-expect full summarize 0 '.states.done == 4096 and .tasks == 4096 and .task_elapsed_ms == 4096' < "$scratch/in"
-expect over-full summarize 6 "$withheld and .reasons == [\"capacity\"] and .unique_events == 4096" < "$scratch/many"
+for ((i = 1; i <= 2049; i++)); do state $i "t$i" "e$i" 1 done 1; done > "$scratch/many"
+head -n 2048 "$scratch/many" > "$scratch/in"
+expect full summarize 0 '.states.done == 2048 and .tasks == 2048 and .task_elapsed_ms == 2048' < "$scratch/in"
+expect over-full summarize 6 "$withheld and .reasons == [\"capacity\"] and .unique_events == 2048" < "$scratch/many"
 for ((i = 1; i <= 6; i++)); do frame 1 task.lifecycle "{\"task_id\":\"t\",\"event_id\":\"e$i\",\"revision\":1,\"state\":\"done\",\"elapsed_ms\":1}" "s$i"; done > "$scratch/in"
 expect six-streams validate 6 '.reasons == ["capacity"] and .accepted == 5' < "$scratch/in"
 

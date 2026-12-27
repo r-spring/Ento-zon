@@ -34,7 +34,7 @@ A command, written in [Rattle](https://github.com/anthropics/rattle), that reads
 
 ## Limits
 
-65,536 bytes in a frame with its line feed, 16 levels of nesting, 64 members in an object, 64 bytes in an identifier, 5 streams, 4,096 events, and counters up to 9,007,199,254,740,991. At the 4,097th event the run stops, with exit status 6. It never samples or drops any.
+65,536 bytes in a frame with its line feed, 16 levels of nesting, 64 members in an object, 64 bytes in an identifier, 5 streams, 2,048 events, and counters up to 9,007,199,254,740,991. At the 2,049th event the run stops, with exit status 6. It never samples or drops any.
 
 ## How it is built up
 

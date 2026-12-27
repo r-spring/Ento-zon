@@ -5,7 +5,8 @@
 use crate::event::{Envelope, Event, Label, NO_LABEL, Payload};
 
 /// The most events that a run can hold. It stops at the next one, and never drops or samples any.
-pub const RECORDS: usize = 4096;
+/// The table is on the stack, which has 8 MiB, and stage 0's backend keeps four copies of it there.
+pub const RECORDS: usize = 2048;
 pub const STREAMS: usize = 5;
 
 #[derive(Clone, Copy)]
