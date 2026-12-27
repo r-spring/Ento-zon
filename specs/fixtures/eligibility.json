@@ -1,0 +1,26 @@
+{
+  "kind": "synthetic-only",
+  "dataset_revision": "example-1",
+  "policy": "validation-proposal-1",
+  "scope": {
+    "provider": "fixture",
+    "revision": "model-a",
+    "unit": "root",
+    "effort_basis": "requested",
+    "effort": "medium",
+    "platform": "fixture",
+    "adapter": "fixture-1"
+  },
+  "metric": "attributable_metering",
+  "decision": "compare_consumption",
+  "status": "hold",
+  "reasons": [
+    "coverage_below_minimum",
+    "synthetic"
+  ],
+  "numerator": 90,
+  "denominator": 100,
+  "interval": null,
+  "expiry": "end_of_fixture",
+  "eligible_for_live_selection": false
+}

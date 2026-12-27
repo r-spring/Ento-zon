@@ -1,0 +1,133 @@
+{
+  "kind": "synthetic-only",
+  "policy": {
+    "quality_floor_bps": 9000,
+    "noninferiority_margin_bps": 200,
+    "minimum_savings_bps": 1000
+  },
+  "base": {
+    "family": "debugging",
+    "scores": [
+      2,
+      2,
+      1,
+      1
+    ],
+    "complexity": 3,
+    "role": "standalone",
+    "eligibility": "pass",
+    "overlap": true,
+    "evidence_current": true,
+    "permission": "read_only",
+    "preferred": null,
+    "acceptance_defined": true,
+    "deterministic_available": false,
+    "incumbent": "C",
+    "arms": [
+      {
+        "id": "A",
+        "quality_lower_bps": 8600,
+        "cost_units": 80
+      },
+      {
+        "id": "B",
+        "quality_lower_bps": 9300,
+        "cost_units": 100
+      },
+      {
+        "id": "C",
+        "quality_lower_bps": 9400,
+        "cost_units": 125
+      }
+    ],
+    "b_vs_c": {
+      "quality_difference_lower_bps": -150,
+      "savings_lower_bps": 1200
+    }
+  },
+  "cases": [
+    [
+      "qualified",
+      {},
+      "recommend",
+      "B"
+    ],
+    [
+      "held",
+      {
+        "eligibility": "unknown"
+      },
+      "abstain",
+      null
+    ],
+    [
+      "insufficient overlap",
+      {
+        "overlap": false
+      },
+      "abstain",
+      null
+    ],
+    [
+      "expired",
+      {
+        "evidence_current": false
+      },
+      "abstain",
+      null
+    ],
+    [
+      "ambiguous",
+      {
+        "acceptance_defined": false
+      },
+      "clarify",
+      null
+    ],
+    [
+      "local",
+      {
+        "family": "transformation",
+        "scores": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "deterministic_available": true
+      },
+      "deterministic",
+      null
+    ],
+    [
+      "limited savings",
+      {
+        "b_vs_c": {
+          "quality_difference_lower_bps": -150,
+          "savings_lower_bps": 500
+        }
+      },
+      "retain",
+      "C"
+    ],
+    [
+      "quality uncertainty",
+      {
+        "b_vs_c": {
+          "quality_difference_lower_bps": -300,
+          "savings_lower_bps": 1200
+        }
+      },
+      "retain",
+      "C"
+    ],
+    [
+      "locked",
+      {
+        "preferred": "C"
+      },
+      "retain",
+      "C"
+    ]
+  ]
+}

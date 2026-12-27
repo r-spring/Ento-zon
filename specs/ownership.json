@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "default_owner": "integration",
+  "rule": "exclusive relative directory prefixes within each repository",
+  "lanes": [
+    {
+      "spec": "01-addons",
+      "repository": "Entomatica",
+      "paths": [
+        "src/addons/",
+        "tests/addons/",
+        "docs/addons/v1/"
+      ],
+      "start": "Specify wire codecs and the counter simulator. Isolate host execution from projections.",
+      "deliver": "Synthetic fixture transcript, grant decision table and platform support matrix."
+    },
+    {
+      "spec": "02-engine",
+      "repository": "Ento-zon",
+      "paths": [
+        "engine/"
+      ],
+      "start": "Propose the pinned Rattle toolchain and implement the bounded standalone reader against synthetic frames.",
+      "deliver": "Feasibility report, deterministic summary, proof status and unsupported targets."
+    },
+    {
+      "spec": "03-collection",
+      "repository": "Entomatica",
+      "paths": [
+        "src/measurement/",
+        "tests/measurement/"
+      ],
+      "start": "Normalize synthetic Codex readings and generate the two logical calls, including replay, without reading any live logs.",
+      "deliver": "Adapter capability table, normalized events, exclusion counts and consent requirements."
+    },
+    {
+      "spec": "04-validation",
+      "repository": "Ento-zon",
+      "paths": [
+        "validation/"
+      ],
+      "start": "Independently derive the expected totals and exercise missing-denominator and coverage-hold examples.",
+      "deliver": "Reference accounting, coverage report, eligibility decision and known limitations."
+    },
+    {
+      "spec": "05-selection",
+      "repository": "Ento-zon",
+      "paths": [
+        "selection/"
+      ],
+      "start": "Evaluate the anchored rubric and the nine synthetic decisions. Keep live ranking disabled.",
+      "deliver": "Per-case explanations, policy version, evidence prerequisites and abstention reasons."
+    },
+    {
+      "spec": "06-prompting",
+      "repository": "Entomatica",
+      "paths": [
+        "docs/optimize-plan/"
+      ],
+      "start": "Design the plan review experience using the nine decisions. Documentation only until explicitly released.",
+      "deliver": "State diagram, acceptance matrix, synthetic review examples and integration gaps."
+    }
+  ]
+}

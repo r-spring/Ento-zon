@@ -1,0 +1,22 @@
+{
+  "fixture": "synthetic-v1",
+  "frames": 8,
+  "unique_events": 6,
+  "duplicates": 1,
+  "amendments": 1,
+  "unique_calls": 2,
+  "input": 160,
+  "cache_read": 100,
+  "cache_write": 0,
+  "output": 30,
+  "total": 190,
+  "fresh": 90,
+  "reasoning": 7,
+  "non_reasoning_output": 23,
+  "reasoning_ms": null,
+  "served_effort": null,
+  "task_elapsed_ms": 20000,
+  "verdict": "pass",
+  "check_pass_count": 1,
+  "eligible_for_live_selection": false
+}
