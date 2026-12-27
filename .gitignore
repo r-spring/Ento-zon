@@ -1,0 +1,9 @@
+/data/
+/private/
+/target/
+/tmp/
+*.jsonl
+*.sqlite*
+*.db
+*.log
+.env*
