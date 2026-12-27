@@ -2,7 +2,7 @@
 
 A command, written in [Rattle](https://github.com/anthropics/rattle), that reads sanitized events from standard input and prints one line of JSON about them. It opens no file or connection, starts no process, calls no provider, and keeps nothing after it ends.
 
-**Status: written, and never compiled or run yet.** It is the first milestone, unproved, and for synthetic input only. It isn't connected to Entomatica. [toolchain.md](toolchain.md) says how it is built and what has to be trusted, and [integration.md](integration.md) has the open contract questions.
+**Status: it builds on x86-64 Linux and passes its tests on synthetic input.** It is the first milestone, its own code is unproved, and it isn't connected to Entomatica. [transcript.md](transcript.md) shows it running, [toolchain.md](toolchain.md) says how it is built and what has to be trusted, and [integration.md](integration.md) has the open contract questions.
 
 ## Commands
 
@@ -56,9 +56,9 @@ Specification 02 describes a correction as taking the old contribution out and p
 
 | Claim | Status |
 |---|---|
-| The engine's source is memory safe, never overflows and meets a contract | **Not proved.** It needs the full Rattle compiler, which a free runner can't build. |
-| A redelivered event changes nothing, and a checked sum is never above its bound | Written as proofs about a small model in `model/`, which nothing links to the source. AnTT hasn't checked them yet. |
-| The machine code matches the compiled form that stage 0 made | AnTT checks this in each build, for a program that never faults. No build has run yet. |
-| It behaves as described on synthetic input | `tests/run.sh` tests this. It hasn't run yet. |
+| The engine's source is memory safe, never overflows and meets a contract | **Not proved.** It needs Rattle's own compiler, which a free runner can't build. `ci/prove.sh` asks that compiler for the first part, and hasn't run yet. |
+| A redelivered event changes nothing, and a checked sum is never above its bound | Proved by AnTT about a small model in `model/`: 11 declarations, with no axiom or hole. Nothing links that model to the source. |
+| The machine code matches the compiled form that stage 0 made | AnTT checks this in each build, for a program that never faults. |
+| It behaves as described on synthetic input | Tested: `tests/run.sh` has 64 cases, and all pass. |
 
 `tests/run.sh PROGRAM` needs Bash, `jq` and an x86-64 Linux build of the engine.

@@ -8,7 +8,8 @@ Rattle is pinned at [anthropics/rattle@3237c149](https://github.com/anthropics/r
 |---|---|---|
 | What it needs | AnTT, Bash and the GNU tools | A bootstrap from source |
 | Documented cost | AnTT builds in about 15 minutes with 9 GiB. A program on `core` alone takes "a few minutes". | 4 to 6 hours on 12 cores with 32 GiB |
-| Fits a free GitHub runner (4 cores, 16 GB, 6 hours) | To be measured by the first run | No |
+| Measured on a rented machine with 32 threads | AnTT 4 minutes, the engine 8 minutes with 12 jobs of up to 3.9 GB | Not finished yet |
+| Fits a free GitHub runner (4 cores, 16 GB, 6 hours) | It should: three jobs fit in memory, and would take about 35 minutes. Not tried. | No |
 | Checks borrows and types as the language defines them | No | Yes |
 | Proves contracts and memory safety of our code | **No** | Yes, with proofs that we would write |
 | Proves that the machine code matches the compiled form (MIR) | Yes, if that form never faults | Yes |
@@ -39,7 +40,9 @@ engine/ci/build.sh model     # checks the proofs in engine/model
 engine/ci/build.sh engine    # compiles the engine and runs its tests
 ```
 
-`ci/engine.yml` runs these as three jobs, with read-only permission and no secrets. The last two run side by side.
+`ci/engine.yml` runs these as three jobs, with read-only permission and no secrets. The last two run side by side. With Rattle's own compiler, `ci/build.sh full` builds the same source and `ci/prove.sh` tries to prove it safe.
+
+The scripts in `ci/rented/` do all of this on a machine that is rented by the second. It takes its jobs from a storage bucket, accepts no connection, deletes itself when they end, and is deleted by Google's own timer if that fails.
 
 ## What has to be trusted
 
