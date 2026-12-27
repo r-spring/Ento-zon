@@ -8,7 +8,7 @@ Rattle is pinned at [anthropics/rattle@3237c149](https://github.com/anthropics/r
 |---|---|---|
 | What it needs | AnTT, Bash and the GNU tools | A bootstrap from source |
 | Documented cost | AnTT builds in about 15 minutes with 9 GiB. A program on `core` alone takes "a few minutes". | 4 to 6 hours on 12 cores with 32 GiB |
-| Measured on a rented machine with 32 threads | AnTT 4 minutes, the engine 8 minutes with 12 jobs of up to 3.9 GB | About 3 hours 25 minutes to its second stage, the first that is whole, while other jobs shared the machine. Then the engine took 10 seconds without proofs. With them it took 13 minutes, after 7 for the contracts of Rattle's library, which are kept. |
+| Measured on a rented machine with 32 threads | AnTT 4 minutes, the engine 8 minutes with 12 jobs of up to 3.9 GB | About 3 hours 25 minutes to its second stage, the first that is whole, while other jobs shared the machine. Then the engine took 8 to 10 seconds without proofs. The first proof took 13 minutes, after 7 for the contracts of Rattle's library, which are kept. A proof of changed source took a minute and a half on the same machine. |
 | Fits a free GitHub runner (4 cores, 16 GB, 6 hours) | It should: three jobs fit in memory, and would take about 35 minutes. Not tried. | No |
 | Checks borrows and types as the language defines them | No | Yes |
 | Proves contracts and memory safety of our code | **No** | Memory safety: yes, and it needed no proof of ours. Contracts: yes, with proofs that we would write. |
@@ -16,7 +16,9 @@ Rattle is pinned at [anthropics/rattle@3237c149](https://github.com/anthropics/r
 
 Stage 0 is the only route that a free runner can take today, and what it builds is **unproved**: its safety rests on the run-time checks in `src/`, on review and on tests. `ci/prove.sh` makes the proved build. It needs a machine with 32 GiB, and Rattle's own compiler.
 
-`std` is left out on purpose. Resolving its names takes 17 GB. The engine uses `core` and a crate of its own that declares `read` and `write`. That crate is named `os`, because Rattle lets only `core`, `alloc`, `os` and `std` declare a system call and goes by the name alone. Rattle's own test samples do the same with a small crate named `std`. The full compiler would also need `--library-crates core,os`.
+`std` is left out on purpose. Resolving its names takes 17 GB. The engine uses `core` and a crate of its own that declares `read`, `write`, `openat` and `fstat`. That crate is named `os`, because Rattle lets only `core`, `alloc`, `os` and `std` declare a system call and goes by the name alone. Rattle's own test samples do the same with a small crate named `std`. The full compiler also needs `--library-crates core,os`.
+
+Both of its builds set the table space to 16 MiB. The default reserves 256 MiB of addresses, which is more than Entomatica allows an add-on, and the program would crash as it starts.
 
 ## Exact parts
 
