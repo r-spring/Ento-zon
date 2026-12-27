@@ -1,0 +1,286 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  verify:
+    name: Verify version, tests, Clippy, and Kani proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Show toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+      - name: Verify release tag matches Cargo.toml and manifest.json
+        if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          tag_ver="${GITHUB_REF_NAME#v}"
+          python3 - "$tag_ver" <<'PY'
+          import json
+          import sys
+          import tomllib
+
+          tag_ver = sys.argv[1]
+          with open("Cargo.toml", "rb") as f:
+              cargo = tomllib.load(f)
+          cargo_ver = cargo.get("workspace", {}).get("package", {}).get("version")
+          with open("manifest.json", "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          manifest_ver = manifest.get("version")
+          if cargo_ver != tag_ver or manifest_ver != tag_ver:
+              print(
+                  f"Version mismatch: tag={tag_ver} Cargo.toml={cargo_ver} manifest.json={manifest_ver}",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"Verified tag v{tag_ver} matches Cargo.toml and manifest.json")
+          PY
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Lint with Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Anti-cheat proof gate
+        run: |
+          if git grep -nE 'admit\(|assume\(false|verifier::external_body|kani::should_panic' -- crates; then
+            exit 1
+          else
+            test "$?" = 1
+          fi
+      - name: Install Kani verifier
+        run: |
+          cargo install --locked kani-verifier
+          cargo kani setup
+      - name: Run Kani proofs
+        run: cargo kani --workspace
+
+  build:
+    name: Build release binary (${{ matrix.target }})
+    needs: [verify]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            os: windows-latest
+            bin_src: target/release/ento-zon.exe
+            bin_name: ento-zon.exe
+          - target: linux-x64
+            os: ubuntu-latest
+            bin_src: target/release/ento-zon
+            bin_name: ento-zon
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Show toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+      - name: Build ento-zon release binary
+        run: cargo build --release -p ento-zon-cli
+      - name: Stage built binary
+        shell: pwsh
+        env:
+          BIN_SRC: ${{ matrix.bin_src }}
+          BIN_NAME: ${{ matrix.bin_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath $env:BIN_SRC -PathType Leaf)) {
+            throw "Missing release binary: $env:BIN_SRC"
+          }
+          $outDir = Join-Path (Get-Location) '.scratch/bin'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          Copy-Item -LiteralPath $env:BIN_SRC -Destination (Join-Path $outDir $env:BIN_NAME) -Force
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ento-zon-bin-${{ matrix.target }}
+          path: .scratch/bin/${{ matrix.bin_name }}
+          if-no-files-found: error
+          retention-days: 14
+
+  package:
+    name: Stage add-on bundle and release archives
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.run_id }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Resolve release version
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(python3 -c 'import json; print(json.load(open("manifest.json", encoding="utf-8"))["version"])')"
+          fi
+          if [ -z "$version" ]; then
+            echo "Resolved version is empty" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Packaging Ento-zon v$version"
+      - name: Download built platform binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dl/windows-x64 dl/linux-x64
+          gh run download "$RUN_ID" --repo "$REPO" --name ento-zon-bin-windows-x64 --dir dl/windows-x64
+          gh run download "$RUN_ID" --repo "$REPO" --name ento-zon-bin-linux-x64 --dir dl/linux-x64
+          test -f dl/windows-x64/ento-zon.exe
+          test -f dl/linux-x64/ento-zon
+      - name: Stage and validate Entomatica Add-on v2 bundle
+        run: |
+          set -euo pipefail
+          mkdir -p ento-zon-addon/bin/windows-x64 ento-zon-addon/bin/linux-x64 ento-zon-addon/ui
+          cp manifest.json ento-zon-addon/manifest.json
+          cp dl/windows-x64/ento-zon.exe ento-zon-addon/bin/windows-x64/ento-zon.exe
+          cp dl/linux-x64/ento-zon ento-zon-addon/bin/linux-x64/ento-zon
+          chmod +x ento-zon-addon/bin/linux-x64/ento-zon
+          cp ui/index.html ui/style.css ui/app.js ento-zon-addon/ui/
+
+          python3 - "$VERSION" <<'PY'
+          import json
+          import os
+          import sys
+
+          expected_ver = sys.argv[1]
+          root = "ento-zon-addon"
+          with open(os.path.join(root, "manifest.json"), "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+
+          assert manifest.get("schema") == 2, f"Expected schema 2, got {manifest.get('schema')}"
+          assert manifest.get("version") == expected_ver, (
+              f"manifest.json version {manifest.get('version')} != {expected_ver}"
+          )
+          entry = manifest.get("entry")
+          assert isinstance(entry, dict) and entry, "manifest.json entry must be a non-empty object"
+          for plat, rel_path in entry.items():
+              full = os.path.join(root, rel_path)
+              assert os.path.isfile(full) and os.path.getsize(full) > 0, (
+                  f"Missing or empty binary for {plat}: {full}"
+              )
+          index_html = os.path.join(root, "ui", "index.html")
+          assert os.path.isfile(index_html) and os.path.getsize(index_html) > 0, (
+              f"Missing or empty {index_html}"
+          )
+          for panel in manifest.get("ui", {}).get("panels", []):
+              panel_path = os.path.join(root, panel["entry"])
+              assert os.path.isfile(panel_path) and os.path.getsize(panel_path) > 0, (
+                  f"Missing or empty panel entry: {panel_path}"
+              )
+          print(f"Validated {root}/manifest.json (v{expected_ver}) and all staged binaries/UI assets")
+          PY
+      - name: Build release archives and SHA256SUMS
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage-win stage-lin
+
+          addon_zip="ento-zon-addon-v${VERSION}.zip"
+          win_zip="ento-zon-v${VERSION}-windows-x64.zip"
+          lin_tar="ento-zon-v${VERSION}-linux-x64.tar.gz"
+
+          (cd ento-zon-addon && zip -r "../dist/${addon_zip}" .)
+
+          cp ento-zon-addon/bin/windows-x64/ento-zon.exe stage-win/ento-zon.exe
+          cp README.md stage-win/README.md
+          (cd stage-win && zip -r "../dist/${win_zip}" .)
+
+          cp ento-zon-addon/bin/linux-x64/ento-zon stage-lin/ento-zon
+          chmod +x stage-lin/ento-zon
+          cp README.md stage-lin/README.md
+          tar -czf "dist/${lin_tar}" -C stage-lin .
+
+          (
+            cd dist
+            sha256sum "$addon_zip" "$win_zip" "$lin_tar" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            ls -la
+          )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ento-zon-dist
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [package]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.run_id }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Download and verify dist artifacts
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          mkdir -p dist
+          gh run download "$RUN_ID" --repo "$REPO" --name ento-zon-dist --dir dist
+          (
+            cd dist
+            for f in "ento-zon-addon-v${version}.zip" "ento-zon-v${version}-windows-x64.zip" "ento-zon-v${version}-linux-x64.tar.gz" SHA256SUMS; do
+              test -f "$f"
+            done
+            sha256sum -c SHA256SUMS
+            ls -la
+          )
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Create GitHub Release (refuse overwrite)
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          assets=(
+            "ento-zon-addon-v${version}.zip"
+            "ento-zon-v${version}-windows-x64.zip"
+            "ento-zon-v${version}-linux-x64.tar.gz"
+            "SHA256SUMS"
+          )
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite published assets" >&2
+            exit 1
+          fi
+          gh release create "$tag" "${assets[@]}" \
+            --repo "$REPO" \
+            --verify-tag \
+            --title "Ento-zon ${tag}" \
+            --notes "Ento-zon ${tag} release with cross-platform Entomatica Add-on v2 bundle (\`ento-zon-addon-v${version}.zip\`), standalone Windows x64 and Linux x64 CLI binaries, \`SHA256SUMS\`, and build provenance attestation."
