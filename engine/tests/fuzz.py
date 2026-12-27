@@ -27,7 +27,7 @@ FRAME = 65536
 RECORDS = 4096
 STREAMS = 5
 
-STATES = ["queued", "running", "review", "done", "failed", "cancelled"]
+STATES = ["queued", "starting", "running", "review", "failed", "done"]
 VERDICTS = ["unreviewed", "pass"]
 EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"]
 METHODS = ["reported", "derived", "estimated", "unknown"]
@@ -108,7 +108,14 @@ def label(where, name, may_be_null=False):
         return None
     if not is_text(value):
         raise Refused("wrong_type")
-    if not 1 <= len(value) <= 64 or any(not 0x21 <= ord(it) <= 0x7E for it in value):
+    if not 1 <= len(value) <= 128 or any(not 0x21 <= ord(it) <= 0x7E for it in value):
+        raise Refused("bad_identifier")
+    return value
+
+
+def token(where, name):
+    value = label(where, name)
+    if not re.fullmatch("[A-Za-z0-9_-]+", value):
         raise Refused("bad_identifier")
     return value
 
@@ -169,13 +176,13 @@ def payload_of(topic, record):
         it = ("lifecycle", word(record, "state", STATES), counter(record, "elapsed_ms"))
         has_only(record, 5)
     elif topic == "run.model":
-        it = ("model", label(record, "run_id"), label(record, "provider"), label(record, "requested_model"),
+        it = ("model", token(record, "run_id"), label(record, "provider"), label(record, "requested_model"),
               label(record, "served_model", True), word(record, "requested_effort", EFFORTS, True),
               word(record, "served_effort", EFFORTS, True), label(record, "permission_class"))
         has_only(record, 10)
     elif topic == "turn.usage":
-        it = ("usage", label(record, "run_id"), label(record, "prompt_id"), label(record, "turn_id"),
-              label(record, "call_id"), tuple(metric(record, index) for index in range(8)))
+        it = ("usage", token(record, "run_id"), token(record, "prompt_id"), token(record, "turn_id"),
+              token(record, "call_id"), tuple(metric(record, index) for index in range(8)))
         has_only(record, 15)
         for part, whole in (1, 0), (4, 3):
             if it[5][part][0] is not None and it[5][whole][0] is not None and it[5][part][0] > it[5][whole][0]:
@@ -259,7 +266,7 @@ class Model:
             raise Refused("unknown_method")
         params = find(frame, "params")
         has_only(frame, 2)
-        stream, sequence = label(params, "stream"), positive(params, "seq")
+        stream, sequence = token(params, "stream"), positive(params, "seq")
         topic, record = find(params, "topic"), find(params, "record")
         has_only(params, 4)
 
@@ -272,7 +279,7 @@ class Model:
         self.last[stream] = max(self.last[stream], sequence)
 
         payload = payload_of(topic if is_text(topic) else None, record)
-        name, task = label(record, "event_id"), label(record, "task_id")
+        name, task = token(record, "event_id"), token(record, "task_id")
         return self.apply(name, task, positive(record, "revision"), payload)
 
     def apply(self, name, task, revision, payload):
@@ -422,8 +429,8 @@ class Maker:
 
     def odd_label(self):
         r = self.r
-        return r.choice(["", " ", "a b", "é", "\u0000", "\x7f", "😀", "x" * 63, "x" * 64, "x" * 65, "x" * 500,
-                         "~" * 64, "!", '"', "\\", "CANARY-7f3a", "é" * 64])
+        return r.choice(["", " ", "a b", "é", "\u0000", "\x7f", "😀", "x" * 127, "x" * 128, "x" * 129, "x" * 500,
+                         "~" * 128, "!", "a.b", "-", "A_z-9", '"', "\\", "CANARY-7f3a", "é" * 128])
 
     def label(self, prefix, count):
         if self.r.random() < 0.002:

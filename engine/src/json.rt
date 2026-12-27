@@ -389,6 +389,21 @@ pub fn has_only(text: &[u8], object: usize, count: usize) -> Result<(), Code> {
     if found == count { Ok(()) } else { Err(Code::UnknownField) }
 }
 
+/// Where an array's first item starts, or nothing if it is empty.
+pub fn first_item(text: &[u8], array: usize) -> Result<Option<usize>, Code> {
+    if byte(text, array) != b'[' {
+        return Err(Code::WrongType);
+    }
+    let at = skip_blanks(text, array + 1);
+    if byte(text, at) == b']' { Ok(None) } else { Ok(Some(at)) }
+}
+
+/// The item after one, or nothing if that was the last.
+pub fn next_item(text: &[u8], item: usize) -> Result<Option<usize>, Code> {
+    let at = skip_blanks(text, value_end(text, item, 1)?);
+    if byte(text, at) == b',' { Ok(Some(skip_blanks(text, at + 1))) } else { Ok(None) }
+}
+
 fn first_key(text: &[u8], object: usize) -> Result<usize, Code> {
     if byte(text, object) != b'{' {
         return Err(Code::WrongType);

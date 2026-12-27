@@ -149,6 +149,16 @@ impl<'a> Ledger<'a> {
     }
 
     pub fn apply(&mut self, event: &Event) -> Change {
+        self.take(event, event.revision == 1)
+    }
+
+    /// Takes a record of a snapshot. Its revision is where the event stands, and no earlier one will come.
+    pub fn load(&mut self, event: &Event) -> Change {
+        self.take(event, true)
+    }
+
+    /// `is_first` says whether a new event may start at its revision.
+    fn take(&mut self, event: &Event, is_first: bool) -> Change {
         let mut index = 0;
         while index < self.count && index < self.records.len() {
             if self.records[index].event == event.event {
@@ -159,11 +169,10 @@ impl<'a> Ledger<'a> {
         if index >= self.records.len() {
             return Change::Full;
         }
-        let is_first = event.revision == 1;
         self.records[index] = Record {
             event: event.event,
             task: event.task,
-            applied: if is_first { 1 } else { 0 },
+            applied: if is_first { event.revision } else { 0 },
             highest: event.revision,
             is_quarantined: false,
             payload: if is_first { Some(event.payload) } else { None },

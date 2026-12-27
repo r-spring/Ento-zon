@@ -1,0 +1,416 @@
+//! A session with Entomatica's host, in protocol 1: a greeting, a snapshot, then a stream of changes.
+//!
+//! The host's `docs/addons/v1/README.md` defines the messages. Anything else ends the session, and so does a gap
+//! or a contradiction, because nothing here can be asked for twice. It has one request under way at a time.
+
+use crate::bytes::byte;
+use crate::code::Code;
+use crate::event::{self, Event, LIFECYCLE, Label, NO_LABEL, token, word};
+use crate::framing::{Next, Reader};
+use crate::json;
+use crate::ledger::{Change, Ledger};
+use crate::run::{COMPLETE, INCOMPLETE, MALFORMED, NO_RESOURCE, UNSUPPORTED};
+use crate::summary::{STATE_COUNT, summarize};
+use crate::text::Text;
+
+const ID: &str = "ento.zon";
+const TOPIC: &str = "task.lifecycle";
+const VERSION: u64 = 1;
+const PAGE_RECORDS: usize = 50;
+const STOP_REASONS: [&str; 4] = ["stop", "revoked", "overflow", "fault"];
+
+// The identifiers of the engine's own requests.
+const SNAPSHOT: &str = "snapshot";
+const SUBSCRIBE: &str = "subscribe";
+const ACK: &str = "ack";
+
+const CLOSED: &str = "closed\n";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Greeting,
+    /// A page of the snapshot was asked for.
+    Paging,
+    Subscribing,
+    Live,
+}
+
+#[derive(Drop)]
+struct Session<'a> {
+    ledger: Ledger<'a>,
+    stage: Stage,
+    stream: Label,
+    /// The last sequence number that was taken, and the last that was acknowledged.
+    taken: u64,
+    acknowledged: u64,
+    /// The number in the acknowledgement that has no answer yet, or 0.
+    pending: u64,
+    accepted: u64,
+    dropped: u64,
+}
+
+/// Answers the host until it says to stop, and gives the exit status.
+#[unconfined]
+pub fn serve(reader: &mut Reader<'_>, ledger: Ledger<'_>, expected: Option<[u64; STATE_COUNT]>) -> u8 {
+    let mut session = Session {
+        ledger,
+        stage: Stage::Greeting,
+        stream: NO_LABEL,
+        taken: 0,
+        acknowledged: 0,
+        pending: 0,
+        accepted: 0,
+        dropped: 0,
+    };
+    let mut frames = 0u64;
+    loop {
+        frames += 1;
+        let outcome = match reader.next() {
+            Next::Frame(start, end) => session.take(reader.frame(start, end)),
+            Next::Refused(code) => Err(code),
+            Next::End => {
+                let _ = os::write_all(os::MESSAGES, CLOSED.as_bytes());
+                return INCOMPLETE;
+            }
+            Next::Failed => return NO_RESOURCE,
+        };
+        match outcome {
+            Ok(true) => {}
+            Ok(false) => return session.settle(expected),
+            Err(code) => {
+                explain(frames, code);
+                return status(code);
+            }
+        }
+    }
+}
+
+fn status(code: Code) -> u8 {
+    match code {
+        Code::Capacity => NO_RESOURCE,
+        Code::WriteFailed => NO_RESOURCE,
+        Code::HostError => INCOMPLETE,
+        Code::SequenceGap => INCOMPLETE,
+        Code::Conflict => INCOMPLETE,
+        _ => if code.is_unsupported() { UNSUPPORTED } else { MALFORMED },
+    }
+}
+
+/// Names the frame that ended the session by its place, and never by what is in it.
+#[unconfined]
+fn explain(frame: u64, code: Code) {
+    let mut text = Text::new();
+    text.raw("frame ");
+    text.digits(frame);
+    text.raw(": ");
+    text.raw(code.name());
+    text.raw("\n");
+    if let Some(bytes) = text.bytes() {
+        let _ = os::write_all(os::MESSAGES, bytes);
+    }
+}
+
+#[unconfined]
+fn send(text: &mut Text) -> Result<(), Code> {
+    text.raw("\n");
+    match text.bytes() {
+        Some(bytes) => if os::write_all(os::OUTPUT, bytes) { Ok(()) } else { Err(Code::WriteFailed) },
+        None => Err(Code::WriteFailed),
+    }
+}
+
+/// The start of an answer, up to its result.
+fn answer(id: &Label) -> Text {
+    let mut text = Text::new();
+    text.open("{");
+    text.token("id", id);
+    text.name("result");
+    text.open("{");
+    text
+}
+
+/// The start of a request, up to its parameters. The method is its identifier too.
+fn request(method: &str) -> Text {
+    let mut text = Text::new();
+    text.open("{");
+    text.string("id", method);
+    text.string("method", method);
+    text.name("params");
+    text.open("{");
+    text
+}
+
+fn has_only_topic(text: &[u8], topics: usize) -> Result<bool, Code> {
+    let Some(first) = json::first_item(text, topics)? else { return Ok(false) };
+    let is_last = match json::next_item(text, first)? {
+        Some(_) => false,
+        None => true,
+    };
+    Ok(is_last && json::spells(text, first, TOPIC.as_bytes()))
+}
+
+impl<'a> Session<'a> {
+    /// Takes a message, and returns false once the host has said to stop.
+    #[unconfined]
+    fn take(&mut self, text: &[u8]) -> Result<bool, Code> {
+        let frame = json::check(text)?;
+        let Ok(method) = json::find(text, frame, b"method") else {
+            self.take_answer(text, frame)?;
+            return Ok(true);
+        };
+        if self.stage == Stage::Greeting {
+            // Nothing else is trusted, or even looked at, before this.
+            if !json::spells(text, method, b"hello") {
+                return Err(Code::OutOfOrder);
+            }
+            self.greet(text, frame)?;
+            return Ok(true);
+        }
+        if json::spells(text, method, b"event") {
+            self.take_event(text)?;
+            return Ok(true);
+        }
+        if json::spells(text, method, b"health") {
+            self.report_health(text, frame)?;
+            return Ok(true);
+        }
+        if json::spells(text, method, b"shutdown") {
+            self.shut_down(text, frame)?;
+            return Ok(false);
+        }
+        Err(if json::spells(text, method, b"hello") { Code::OutOfOrder } else { Code::UnknownMethod })
+    }
+
+    // ---- The host's requests
+
+    #[unconfined]
+    fn greet(&mut self, text: &[u8], frame: usize) -> Result<(), Code> {
+        let id = token(text, frame, b"id")?;
+        let params = json::find(text, frame, b"params")?;
+        json::has_only(text, frame, 3)?;
+        if json::counter(text, json::find(text, params, b"protocol")?)? != VERSION {
+            return Err(Code::UnsupportedVersion);
+        }
+        let nonce = token(text, params, b"nonce")?;
+        let grants = json::find(text, params, b"grants")?;
+        json::has_only(text, params, 3)?;
+        if !has_only_topic(text, grants)? {
+            return Err(Code::UnknownTopic);
+        }
+
+        let mut reply = answer(&id);
+        reply.number("protocol", VERSION);
+        reply.token("nonce", &nonce);
+        reply.string("id", ID);
+        reply.close("}}");
+        send(&mut reply)?;
+        self.ask_for_page(None)
+    }
+
+    #[unconfined]
+    fn report_health(&mut self, text: &[u8], frame: usize) -> Result<(), Code> {
+        let id = token(text, frame, b"id")?;
+        json::has_only(text, json::find(text, frame, b"params")?, 0)?;
+        json::has_only(text, frame, 3)?;
+        let mut reply = answer(&id);
+        reply.string("state", if self.dropped > 0 { "stale" } else { "active" });
+        reply.number("accepted", self.accepted);
+        reply.number("dropped", self.dropped);
+        reply.close("}}");
+        send(&mut reply)
+    }
+
+    #[unconfined]
+    fn shut_down(&mut self, text: &[u8], frame: usize) -> Result<(), Code> {
+        let id = token(text, frame, b"id")?;
+        let params = json::find(text, frame, b"params")?;
+        let _ = word(text, params, b"reason", &STOP_REASONS)?;
+        json::has_only(text, params, 1)?;
+        json::has_only(text, frame, 3)?;
+        let mut reply = answer(&id);
+        reply.close("}}");
+        send(&mut reply)
+    }
+
+    // ---- Changes
+
+    #[unconfined]
+    fn take_event(&mut self, text: &[u8]) -> Result<(), Code> {
+        let envelope = event::read_envelope(text)?;
+        if self.stage != Stage::Live || envelope.stream != self.stream {
+            return Err(Code::OutOfOrder);
+        }
+        if envelope.sequence > self.taken + 1 {
+            return Err(Code::SequenceGap);
+        }
+        let event = event::read_event(text, &envelope)?;
+        if event.payload.topic() != LIFECYCLE {
+            // It was never granted, so the host shouldn't have sent it.
+            return Err(Code::UnknownTopic);
+        }
+        let change = self.ledger.apply(&event);
+        self.count(change)?;
+        if envelope.sequence > self.taken {
+            self.taken = envelope.sequence;
+        }
+        self.acknowledge()
+    }
+
+    /// Counts what became of a record. After an error it is not acknowledged.
+    fn count(&mut self, change: Change) -> Result<(), Code> {
+        match change {
+            Change::Added => self.accepted += 1,
+            Change::Amended => self.accepted += 1,
+            Change::Duplicate => {}
+            Change::Stale => {}
+            // A revision is missing, so this one isn't used. Health says so from now on.
+            Change::Held => self.dropped += 1,
+            Change::Conflict => return Err(Code::Conflict),
+            Change::Full => return Err(Code::Capacity),
+        }
+        Ok(())
+    }
+
+    /// Acknowledges all that was taken, unless an earlier acknowledgement has no answer yet.
+    #[unconfined]
+    fn acknowledge(&mut self) -> Result<(), Code> {
+        if self.pending != 0 || self.acknowledged >= self.taken {
+            return Ok(());
+        }
+        self.pending = self.taken;
+        let mut text = request(ACK);
+        text.token("stream", &self.stream);
+        text.number("seq", self.taken);
+        text.close("}}");
+        send(&mut text)
+    }
+
+    // ---- The host's answers
+
+    #[unconfined]
+    fn take_answer(&mut self, text: &[u8], frame: usize) -> Result<(), Code> {
+        let id = json::find(text, frame, b"id")?;
+        let expected = match self.stage {
+            Stage::Greeting => return Err(Code::OutOfOrder),
+            Stage::Paging => SNAPSHOT,
+            Stage::Subscribing => SUBSCRIBE,
+            Stage::Live => ACK,
+        };
+        let is_unasked = self.stage == Stage::Live && self.pending == 0;
+        if is_unasked || !json::spells(text, id, expected.as_bytes()) {
+            return Err(Code::OutOfOrder);
+        }
+        if let Ok(_) = json::find(text, frame, b"error") {
+            return Err(Code::HostError);
+        }
+        let result = json::find(text, frame, b"result")?;
+        json::has_only(text, frame, 2)?;
+        match self.stage {
+            Stage::Paging => self.take_page(text, result),
+            Stage::Subscribing => self.start_stream(text, result),
+            _ => {
+                let _ = token(text, result, b"cursor")?;
+                json::has_only(text, result, 1)?;
+                self.acknowledged = self.pending;
+                self.pending = 0;
+                self.acknowledge()
+            }
+        }
+    }
+
+    #[unconfined]
+    fn ask_for_page(&mut self, page: Option<Label>) -> Result<(), Code> {
+        self.stage = Stage::Paging;
+        let mut text = request(SNAPSHOT);
+        text.string("topic", TOPIC);
+        if let Some(page) = page {
+            text.token("page", &page);
+        }
+        text.close("}}");
+        send(&mut text)
+    }
+
+    #[unconfined]
+    fn take_page(&mut self, text: &[u8], result: usize) -> Result<(), Code> {
+        let cursor = token(text, result, b"cursor")?;
+        let next = json::find(text, result, b"next")?;
+        let records = json::find(text, result, b"records")?;
+        json::has_only(text, result, 3)?;
+
+        let mut item = json::first_item(text, records)?;
+        let mut count = 0usize;
+        while let Some(record) = item {
+            count += 1;
+            if count > PAGE_RECORDS {
+                return Err(Code::Inconsistent);
+            }
+            let event: Event = event::read_lifecycle_event(text, record)?;
+            let change = self.ledger.load(&event);
+            self.count(change)?;
+            item = json::next_item(text, record)?;
+        }
+
+        if !json::is_null(text, next) {
+            return self.ask_for_page(Some(token(text, result, b"next")?));
+        }
+        self.stage = Stage::Subscribing;
+        let mut reply = request(SUBSCRIBE);
+        reply.name("topics");
+        reply.open("[");
+        reply.word(TOPIC);
+        reply.close("]");
+        reply.token("cursor", &cursor);
+        reply.close("}}");
+        send(&mut reply)
+    }
+
+    fn start_stream(&mut self, text: &[u8], result: usize) -> Result<(), Code> {
+        let topics = json::find(text, result, b"topics")?;
+        if !has_only_topic(text, topics)? {
+            return Err(Code::UnknownTopic);
+        }
+        self.stream = token(text, result, b"stream")?;
+        json::has_only(text, result, 2)?;
+        self.stage = Stage::Live;
+        Ok(())
+    }
+
+    // ---- The end
+
+    /// The exit status after a shutdown. What was lost has been told in `health`, so it is 0 unless a test
+    /// expects other states than these.
+    fn settle(&self, expected: Option<[u64; STATE_COUNT]>) -> u8 {
+        let Some(wanted) = expected else { return COMPLETE };
+        let summary = summarize(&self.ledger);
+        let mut index = 0;
+        while index < STATE_COUNT {
+            if summary.states[index] != wanted[index] {
+                return INCOMPLETE;
+            }
+            index += 1;
+        }
+        COMPLETE
+    }
+}
+
+/// Reads an argument such as `0,0,1,0,0,2`, with its 0 at the end.
+pub fn read_states(argument: &[u8]) -> Option<[u64; STATE_COUNT]> {
+    let mut states = [0u64; STATE_COUNT];
+    let mut at = 0;
+    let mut index = 0;
+    while index < STATE_COUNT {
+        let start = at;
+        // Four digits are enough for the largest ledger.
+        while at < start + 4 && b'0' <= byte(argument, at) && byte(argument, at) <= b'9' {
+            states[index] = states[index] * 10 + (byte(argument, at) - b'0') as u64;
+            at += 1;
+        }
+        let end = if index + 1 < STATE_COUNT { b',' } else { 0 };
+        if at == start || at >= argument.len() || byte(argument, at) != end {
+            return None;
+        }
+        at += 1;
+        index += 1;
+    }
+    if at == argument.len() { Some(states) } else { None }
+}

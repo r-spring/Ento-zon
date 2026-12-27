@@ -1,4 +1,4 @@
-//! System calls, the command line and one table's memory. All of the engine's unsafe code is in this file.
+//! System calls, the command line, one input file and one table's memory. All of the engine's unsafe code is in this file.
 //!
 //! It is a crate named `os` because only the crates `core`, `alloc`, `os` and `std` may declare a system call.
 //! It stands in for Rattle's own `os` and `std`, which the engine doesn't use.
@@ -9,7 +9,7 @@ use core::operations;
 use core::ptr::NonNull;
 use core::slice;
 
-const INPUT: u32 = 0;
+pub const INPUT: u32 = 0;
 pub const OUTPUT: u32 = 1;
 pub const MESSAGES: u32 = 2;
 
@@ -22,16 +22,51 @@ unsafe fn read_call(file: u32, buffer: *mut u8, size: usize) -> isize;
 #[system_call = "write"]
 unsafe fn write_call(file: u32, bytes: *const u8, size: usize) -> isize;
 
-/// Reads standard input into the buffer from an index on. `Some(0)` is the end, or a buffer with no room.
+// Linux takes the first four. The last says how long the path is, with its 0, and goes no further than Rattle.
+#[system_call = "openat"]
+unsafe fn open_call(folder: u32, path: *const u8, flags: u32, mode: u32, path_size: usize) -> isize;
+
+#[system_call = "fstat"]
+unsafe fn status_call(file: u32, status: *mut u8) -> isize;
+
+/// The current folder, where a relative path starts.
+const HERE: u32 = 0xffff_ff9c;
+
+/// `O_RDONLY | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC`. Without the third, opening a pipe could wait forever.
+const READING: u32 = 0o2404400;
+
+const STATUS_BYTES: usize = 144;
+
+/// Opens a regular file to read, from a path that ends with its only 0. It refuses a path that is itself a link,
+/// a device, a pipe and a folder.
 #[unconfined]
-pub fn read(buffer: &mut [u8], from: usize) -> Option<usize> {
+pub fn open(path: &[u8]) -> Option<u32> {
+    if path.len() == 0 || path[path.len() - 1] != 0 {
+        return None;
+    }
+    let answer = unsafe { open_call(HERE, path.as_ptr(), READING, 0, path.len()) };
+    if answer < 0 {
+        return None;
+    }
+    let file = answer as u32;
+    let mut status = [0u8; STATUS_BYTES];
+    if unsafe { status_call(file, status.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // The mode is 4 bytes from 24 on, lowest first. Its top 4 bits of 16 say what kind of file it is.
+    if status[25] & 0xf0 == 0x80 { Some(file) } else { None }
+}
+
+/// Reads a file into the buffer from an index on. `Some(0)` is the end, or a buffer with no room.
+#[unconfined]
+pub fn read(file: u32, buffer: &mut [u8], from: usize) -> Option<usize> {
     if from >= buffer.len() {
         return Some(0);
     }
     let room = buffer.len() - from;
     let start = buffer.split_at_mut(from).1.as_mut_ptr();
     loop {
-        let answer = unsafe { read_call(INPUT, start, room) };
+        let answer = unsafe { read_call(file, start, room) };
         if answer >= 0 {
             let count = answer as usize;
             return if count <= room { Some(count) } else { None };

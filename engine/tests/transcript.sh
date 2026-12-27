@@ -6,7 +6,8 @@ set -uo pipefail
 export LC_ALL=C
 
 program=$(realpath "${1:?the program to run}")
-fixtures=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../specs/fixtures" && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+fixtures=$(cd "$here/../../specs/fixtures" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -r "$scratch"' EXIT
 cd "$scratch"
@@ -29,3 +30,6 @@ show "validate --stdin" events.jsonl
 show "summarize --stdin" events.jsonl
 show "summarize --stdin" damaged.jsonl
 show "replay --input events.jsonl"
+
+echo "\$ python3 tests/host.py ento-zon --show"
+python3 "$here/host.py" "$program" --show

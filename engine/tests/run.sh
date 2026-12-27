@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # run.sh PROGRAM: feeds synthetic frames to the engine, and compares what it prints and returns.
 #
-# It needs Bash, jq and the GNU tools. Every input is made here or comes from specs/fixtures, and none is real.
+# It needs Bash, jq, Python 3 and the GNU tools. Every input is made here or comes from specs/fixtures, and none is real.
 
 set -uo pipefail
 export LC_ALL=C
@@ -138,7 +138,8 @@ refused exponent bad_counter "$(state 1 t1 e0 1 running 1e3)"
 refused leading-zero syntax "$(state 1 t1 e0 1 running 01)"
 refused text-counter wrong_type "$(state 1 t1 e0 1 running '"1"')"
 refused revision-zero bad_counter "$(state 1 t1 e0 0 running 1)"
-refused long-identifier bad_identifier "$(state 1 "$(printf 'x%.0s' {1..65})" e0 1 running 1)"
+refused long-identifier bad_identifier "$(state 1 "$(printf 'x%.0s' {1..129})" e0 1 running 1)"
+refused dotted-identifier bad_identifier "$(state 1 t.1 e0 1 running 1)"
 refused empty-identifier bad_identifier "$(state 1 '' e0 1 running 1)"
 refused duplicate-key duplicate_key "$(state 1 t1 e0 1 running '1,"state":"done"')"
 refused escaped-duplicate duplicate_key "$(state 1 t1 e0 1 running '1,"st\u0061te":"done"')"
@@ -171,7 +172,13 @@ unsupported reply unknown_method '{"id":"a1","result":{"cursor":"c1"}}'
 unsupported deep-enough unknown_method "$(nested 15)"
 unsupported many-members unknown_method "$(members 64)"
 unsupported other-topic unknown_topic "$(frame 1 task.shape '{}')"
-unsupported other-state unknown_value "$(state 1 t1 e0 1 starting 1)"
+unsupported other-state unknown_value "$(state 1 t1 e0 1 cancelled 1)"
+
+# ---- What Entomatica's protocol 1 sends
+
+longest=$(printf 'x%.0s' {1..128})
+{ state 1 "$longest" "$longest" 1 starting 0; state 2 t2 e2 1 queued 0; } > "$scratch/in"
+expect protocol-words summarize 0 '.states.starting == 1 and .states.queued == 1 and .tasks == 2' < "$scratch/in"
 
 # ---- Limits
 
@@ -207,13 +214,37 @@ command() {
   [ "$status" = "$wanted" ] || fail "ento-zon $*: it returned $status, not $wanted"
 }
 command 0 version --json
-jq -e '.features == {validate: true, summarize: true, replay: false, addon: false} and .build == $build' --arg build "${BUILD:-stage0-unproved}" \
+jq -e '.features == {validate: true, summarize: true, replay: true, addon: true} and .build == $build' --arg build "${BUILD:-stage0-unproved}" \
   "$scratch/out" > /dev/null || fail "version: the features are wrong"
 command 2
 command 2 validate
 command 2 summarize --stdin more
-command 2 replay --input x
-command 2 addon --stdio
+command 2 replay
+command 2 replay --input
+command 2 replay --input ''
+command 2 replay --input "$fixtures/events.jsonl" more
+command 2 addon --stdio more
+command 2 addon --stdio --expect-states 0,0,0,0,0
+command 2 addon --stdio --expect-states 0,0,0,0,0,x
+command 5 addon --stdio
+
+# ---- Files
+
+"$program" summarize --stdin < "$fixtures/events.jsonl" > "$scratch/wanted"
+command 0 replay --input "$fixtures/events.jsonl"
+cmp -s "$scratch/out" "$scratch/wanted" || fail "replay: it differs from the same input on stdin"
+ln -s "$(realpath "$fixtures/events.jsonl")" "$scratch/link"
+mkfifo "$scratch/pipe"
+for it in "$scratch/link" "$scratch/pipe" "$scratch" /dev/null "$scratch/missing"; do
+  command 6 replay --input "$it"
+  [ ! -s "$scratch/out" ] && grep -q '^cannot_open: ' "$scratch/err" || fail "replay: $(basename "$it") was not refused"
+done
+
+# ---- The session with a host
+
+cases=$((cases + 1))
+python3 "$here/host.py" "$program" > "$scratch/out" 2> "$scratch/err" || fail "host.py: a session differs"
+grep ' sessions' "$scratch/out"
 
 # Unsafe code stays in os/lib.rt, where it can be read in a minute.
 if grep -lw unsafe "$here"/../src/*.rt; then fail "unsafe code outside os/lib.rt"; fi

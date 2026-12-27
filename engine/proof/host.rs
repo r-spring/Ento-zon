@@ -3,21 +3,43 @@
 //! Stage 0 can't build that library, so only `ci/prove.sh` uses this.
 
 use std::env;
+use std::ffi::OsStr;
+use std::fs::OpenOptions;
 use std::io::{self, Errno};
+use std::os::fd::IntoRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 
-const INPUT: u32 = 0;
+pub const INPUT: u32 = 0;
 pub const OUTPUT: u32 = 1;
 pub const MESSAGES: u32 = 2;
 
 const INTERRUPTED: u16 = 4;
 
-/// Reads standard input into the buffer from an index on. `Some(0)` is the end, or a buffer with no room.
-pub fn read(buffer: &mut [u8], from: usize) -> Option<usize> {
+/// `O_NONBLOCK | O_NOFOLLOW`
+const CAREFULLY: i32 = 0o404000;
+
+/// Opens a regular file to read, from a path that ends with its only 0. It refuses a path that is itself a link,
+/// a device, a pipe and a folder.
+pub fn open(path: &[u8]) -> Option<u32> {
+    if path.len() == 0 || path[path.len() - 1] != 0 {
+        return None;
+    }
+    let path = OsStr::from_bytes(&path[..path.len() - 1]);
+    let file = OpenOptions::new().read(true).custom_flags(CAREFULLY).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    Some(file.into_raw_fd() as u32)
+}
+
+/// Reads a file into the buffer from an index on. `Some(0)` is the end, or a buffer with no room.
+pub fn read(file: u32, buffer: &mut [u8], from: usize) -> Option<usize> {
     if from >= buffer.len() {
         return Some(0);
     }
     loop {
-        match io::read(INPUT, &mut buffer[from..]) {
+        match io::read(file, &mut buffer[from..]) {
             Ok(count) => return Some(count),
             Err(Errno(INTERRUPTED)) => {}
             Err(_) => return None,

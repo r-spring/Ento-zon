@@ -1,4 +1,4 @@
-//! Splits standard input into frames, in one fixed buffer.
+//! Splits the input into frames, in one fixed buffer.
 
 use crate::bytes::{byte, put};
 use crate::code::Code;
@@ -17,6 +17,7 @@ pub enum Next {
 
 #[derive(Drop)]
 pub struct Reader<'a> {
+    file: u32,
     buffer: &'a mut [u8],
     start: usize,
     /// There is no line feed between `start` and this.
@@ -38,8 +39,8 @@ fn line_feed(text: &[u8], start: usize, end: usize) -> Option<usize> {
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(buffer: &'a mut [u8]) -> Reader<'a> {
-        Reader { buffer, start: 0, scanned: 0, end: 0, is_skipping: false }
+    pub fn new(file: u32, buffer: &'a mut [u8]) -> Reader<'a> {
+        Reader { file, buffer, start: 0, scanned: 0, end: 0, is_skipping: false }
     }
 
     /// The bytes of a frame that `next` gave, without its line feed.
@@ -63,7 +64,7 @@ impl<'a> Reader<'a> {
                 return Next::Frame(start, at);
             }
             self.make_room();
-            match os::read(self.buffer, self.end) {
+            match os::read(self.file, self.buffer, self.end) {
                 Some(0) => return self.finish(),
                 Some(count) => self.end += count,
                 None => return Next::Failed,

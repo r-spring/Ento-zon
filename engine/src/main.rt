@@ -1,6 +1,7 @@
-//! Reads sanitized events from standard input, and prints one line of JSON about them.
+//! Reads sanitized events, and prints one line of JSON about them or answers the host that sent them.
 //!
-//! It opens no file and no connection, starts no process, and keeps nothing after it ends.
+//! It opens no file but the one that `replay` names, and no connection. It starts no process, and keeps nothing
+//! after it ends.
 
 #![targets("x86_64-linux")]
 
@@ -9,6 +10,7 @@ mod bytes;
 mod code;
 mod event;
 mod framing;
+mod hosted;
 mod json;
 mod ledger;
 mod run;
@@ -19,31 +21,49 @@ use crate::bytes::{byte, same, starts_with};
 use crate::framing::{FRAME_BYTES, Next, Reader};
 use crate::ledger::{Ledger, NO_RECORD, RECORDS};
 use crate::run::Run;
+use crate::summary::STATE_COUNT;
 
-const ABOUT: &str = "{\"name\":\"ento-zon\",\"version\":\"0.1.0\",\"wire_versions\":[1],\
+const ABOUT: &str = "{\"name\":\"ento-zon\",\"version\":\"0.2.0\",\"wire_versions\":[1],\
 \"toolchain\":\"anthropics/rattle@3237c1496bb7566637d2bacf51c67d8c984d4e56\",\"build\":\"stage0-unproved\",\
 \"topics\":[\"task.lifecycle\",\"run.model\",\"turn.usage\",\"task.outcome\"],\
-\"features\":{\"validate\":true,\"summarize\":true,\"replay\":false,\"addon\":false}}\n";
+\"features\":{\"validate\":true,\"summarize\":true,\"replay\":true,\"addon\":true}}\n";
 
-const HELP: &str = "usage: ento-zon version --json | validate --stdin | summarize --stdin\n";
+const HELP: &str = "usage: ento-zon version --json | validate --stdin | summarize --stdin | replay --input FILE | addon --stdio\n";
 const NO_ROOM: &str = "no_memory\n";
-const NOT_YET: &str = "unavailable: replay and addon aren't in this version\n";
+const NO_FILE: &str = "cannot_open: the input has to be a regular file, and not a link\n";
+
+const REPLAY: &[u8] = b"replay\0--input\0";
+const EXPECTING: &[u8] = b"addon\0--stdio\0--expect-states\0";
 
 #[unconfined]
 fn main() -> u8 {
-    let arguments = after_path(os::arguments());
+    let all = os::arguments();
+    // Entomatica starts an add-on under this name, with no arguments.
+    if same(all, b"addon\0") {
+        return serve(None);
+    }
+    let arguments = after_path(all);
     if same(arguments, b"version\0--json\0") {
         return if os::write_all(os::OUTPUT, ABOUT.as_bytes()) { run::COMPLETE } else { run::NO_RESOURCE };
     }
     if same(arguments, b"validate\0--stdin\0") {
-        return read_all(false);
+        return read_all(os::INPUT, false);
     }
     if same(arguments, b"summarize\0--stdin\0") {
-        return read_all(true);
+        return read_all(os::INPUT, true);
     }
-    let is_planned = starts_with(arguments, b"replay\0") || starts_with(arguments, b"addon\0");
-    let message = if is_planned { NOT_YET } else { HELP };
-    let _ = os::write_all(os::MESSAGES, message.as_bytes());
+    if starts_with(arguments, REPLAY) && is_one(arguments.split_at(REPLAY.len()).1) {
+        return replay(arguments.split_at(REPLAY.len()).1);
+    }
+    if same(arguments, b"addon\0--stdio\0") {
+        return serve(None);
+    }
+    if starts_with(arguments, EXPECTING) {
+        if let Some(states) = hosted::read_states(arguments.split_at(EXPECTING.len()).1) {
+            return serve(Some(states));
+        }
+    }
+    let _ = os::write_all(os::MESSAGES, HELP.as_bytes());
     run::USAGE
 }
 
@@ -56,15 +76,47 @@ fn after_path(arguments: &'static [u8]) -> &'static [u8] {
     if at < arguments.len() { arguments.split_at(at + 1).1 } else { arguments }
 }
 
+/// Whether this is one argument that isn't empty, with its 0.
+fn is_one(arguments: &[u8]) -> bool {
+    let mut at = 0;
+    while at < arguments.len() && byte(arguments, at) != 0 {
+        at += 1;
+    }
+    at > 0 && at + 1 == arguments.len()
+}
+
 #[unconfined]
-fn read_all(has_aggregate: bool) -> u8 {
-    // About 2.4 MB. The stack has 8 MiB, and stage 0's backend would keep several copies of the table there.
+fn replay(path: &[u8]) -> u8 {
+    match os::open(path) {
+        Some(file) => read_all(file, true),
+        None => {
+            let _ = os::write_all(os::MESSAGES, NO_FILE.as_bytes());
+            run::NO_RESOURCE
+        }
+    }
+}
+
+/// Answers the host until it says to stop. The states are what a test expects at the end.
+#[unconfined]
+fn serve(expected: Option<[u64; STATE_COUNT]>) -> u8 {
     let Some(records) = os::table(NO_RECORD, RECORDS) else {
         let _ = os::write_all(os::MESSAGES, NO_ROOM.as_bytes());
         return run::NO_RESOURCE;
     };
     let mut buffer = [0u8; FRAME_BYTES];
-    let mut reader = Reader::new(&mut buffer);
+    let mut reader = Reader::new(os::INPUT, &mut buffer);
+    hosted::serve(&mut reader, Ledger::new(records), expected)
+}
+
+#[unconfined]
+fn read_all(file: u32, has_aggregate: bool) -> u8 {
+    // About 4 MB. The stack has 8 MiB, and stage 0's backend would keep several copies of the table there.
+    let Some(records) = os::table(NO_RECORD, RECORDS) else {
+        let _ = os::write_all(os::MESSAGES, NO_ROOM.as_bytes());
+        return run::NO_RESOURCE;
+    };
+    let mut buffer = [0u8; FRAME_BYTES];
+    let mut reader = Reader::new(file, &mut buffer);
     let mut pass = Run::new(Ledger::new(records));
     loop {
         match reader.next() {

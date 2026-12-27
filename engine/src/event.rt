@@ -1,12 +1,14 @@
 //! From a checked frame to a typed event. Only the listed fields and words are accepted.
 
+use crate::bytes::byte;
 use crate::code::Code;
 use crate::json;
 
 /// The longest identifier or label, in bytes.
-pub const LABEL_BYTES: usize = 64;
+pub const LABEL_BYTES: usize = 128;
 
-pub const STATES: [&str; 6] = ["queued", "running", "review", "done", "failed", "cancelled"];
+/// As Entomatica's protocol 1 lists them.
+pub const STATES: [&str; 6] = ["queued", "starting", "running", "review", "failed", "done"];
 pub const VERDICTS: [&str; 2] = ["unreviewed", "pass"];
 pub const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const METHODS: [&str; 4] = ["reported", "derived", "estimated", "unknown"];
@@ -48,10 +50,39 @@ pub const METRIC_NAMES: [&str; METRICS] = [
     "tool_wait_ms",
 ];
 
-/// An opaque identifier. The unused bytes are 0, so equal labels are equal arrays.
+/// An opaque identifier or a name. The unused bytes are 0, so equal labels are equal arrays.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Label {
     bytes: [u8; LABEL_BYTES],
+}
+
+impl Label {
+    pub fn text(&self) -> &[u8] {
+        let mut length = 0;
+        while length < LABEL_BYTES && self.bytes[length] != 0 {
+            length += 1;
+        }
+        self.bytes.split_at(length).0
+    }
+
+    /// Whether it is an identifier of the protocol, which needs no escapes in JSON.
+    fn is_token(&self) -> bool {
+        let text = self.text();
+        let mut at = 0;
+        while at < text.len() {
+            if !is_token_byte(byte(text, at)) {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+}
+
+fn is_token_byte(value: u8) -> bool {
+    let is_digit = b'0' <= value && value <= b'9';
+    let is_letter = (b'a' <= value && value <= b'z') || (b'A' <= value && value <= b'Z');
+    is_digit || is_letter || value == b'-' || value == b'_'
 }
 
 pub const NO_LABEL: Label = Label { bytes: [0; LABEL_BYTES] };
@@ -157,7 +188,7 @@ pub fn read_envelope(text: &[u8]) -> Result<Envelope, Code> {
     let params = json::find(text, frame, b"params")?;
     json::has_only(text, frame, 2)?;
 
-    let stream = label(text, params, b"stream")?;
+    let stream = token(text, params, b"stream")?;
     let sequence = positive(text, params, b"seq")?;
     let topic = json::find(text, params, b"topic")?;
     let record = json::find(text, params, b"record")?;
@@ -178,9 +209,19 @@ pub fn read_event(text: &[u8], envelope: &Envelope) -> Result<Event, Code> {
     } else {
         return Err(Code::UnknownTopic);
     };
+    read_identity(text, record, payload)
+}
+
+/// A record of a snapshot, which has no envelope. The host gives only this topic.
+pub fn read_lifecycle_event(text: &[u8], record: usize) -> Result<Event, Code> {
+    let payload = read_lifecycle(text, record)?;
+    read_identity(text, record, payload)
+}
+
+fn read_identity(text: &[u8], record: usize, payload: Payload) -> Result<Event, Code> {
     Ok(Event {
-        event: label(text, record, b"event_id")?,
-        task: label(text, record, b"task_id")?,
+        event: token(text, record, b"event_id")?,
+        task: token(text, record, b"task_id")?,
         revision: positive(text, record, b"revision")?,
         payload,
     })
@@ -196,7 +237,7 @@ fn read_lifecycle(text: &[u8], record: usize) -> Result<Payload, Code> {
 }
 
 fn read_model(text: &[u8], record: usize) -> Result<Payload, Code> {
-    let run = label(text, record, b"run_id")?;
+    let run = token(text, record, b"run_id")?;
     let provider = label(text, record, b"provider")?;
     let requested_model = label(text, record, b"requested_model")?;
     let served_model = label_or_null(text, record, b"served_model")?;
@@ -216,10 +257,10 @@ fn read_model(text: &[u8], record: usize) -> Result<Payload, Code> {
 }
 
 fn read_usage(text: &[u8], record: usize) -> Result<Payload, Code> {
-    let run = label(text, record, b"run_id")?;
-    let prompt = label(text, record, b"prompt_id")?;
-    let turn = label(text, record, b"turn_id")?;
-    let call = label(text, record, b"call_id")?;
+    let run = token(text, record, b"run_id")?;
+    let prompt = token(text, record, b"prompt_id")?;
+    let turn = token(text, record, b"turn_id")?;
+    let call = token(text, record, b"call_id")?;
     let metrics = read_metrics(text, record)?;
     json::has_only(text, record, 15)?;
     if exceeds(&metrics[CACHE_READ], &metrics[INPUT]) || exceeds(&metrics[REASONING], &metrics[OUTPUT]) {
@@ -278,6 +319,11 @@ fn exceeds(part: &Metric, whole: &Metric) -> bool {
 
 // ---- Fields
 
+pub fn token(text: &[u8], object: usize, name: &[u8]) -> Result<Label, Code> {
+    let found = label(text, object, name)?;
+    if found.is_token() { Ok(found) } else { Err(Code::BadIdentifier) }
+}
+
 fn label(text: &[u8], object: usize, name: &[u8]) -> Result<Label, Code> {
     let start = json::find(text, object, name)?;
     read_label(text, start)
@@ -303,7 +349,7 @@ fn positive(text: &[u8], object: usize, name: &[u8]) -> Result<u64, Code> {
     if value == 0 { Err(Code::BadCounter) } else { Ok(value) }
 }
 
-fn word(text: &[u8], object: usize, name: &[u8], words: &[&str]) -> Result<u8, Code> {
+pub fn word(text: &[u8], object: usize, name: &[u8], words: &[&str]) -> Result<u8, Code> {
     let start = json::find(text, object, name)?;
     read_word(text, start, words)
 }

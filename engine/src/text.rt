@@ -1,6 +1,8 @@
-//! Output, built in one fixed buffer and written at once. It has only the engine's own words and counters.
+//! Output, built in one fixed buffer and written at once. It has only the engine's own words and
+//! counters, and in a session the host's own identifiers.
 
-use crate::bytes::put;
+use crate::bytes::{byte, put};
+use crate::event::Label;
 
 const TEXT_BYTES: usize = 4096;
 
@@ -86,6 +88,20 @@ impl Text {
         self.separate();
         self.push(b'"');
         self.raw(word);
+        self.push(b'"');
+    }
+
+    /// An identifier that came in, which `event::token` has checked. No other text of the input may be written.
+    pub fn token(&mut self, name: &str, value: &Label) {
+        self.name(name);
+        self.separate();
+        self.push(b'"');
+        let bytes = value.text();
+        let mut index = 0;
+        while index < bytes.len() {
+            self.push(byte(bytes, index));
+            index += 1;
+        }
         self.push(b'"');
     }
 
