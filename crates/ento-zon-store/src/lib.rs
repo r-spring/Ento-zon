@@ -106,12 +106,12 @@ impl Store {
         let boards = self.dir.join(BOARDS_DIR);
         ensure_private_dir(&boards)?;
         let path = boards.join(format!("{clean_id}.{JSONL_EXT}"));
-        if let Some(meta) = check_not_symlink_or_reparse(&path)? {
-            if !meta.is_file() {
-                return Err(CoreError::Resource(
-                    "board segment path is not a regular file".to_owned(),
-                ));
-            }
+        if let Some(meta) = check_not_symlink_or_reparse(&path)?
+            && !meta.is_file()
+        {
+            return Err(CoreError::Resource(
+                "board segment path is not a regular file".to_owned(),
+            ));
         }
 
         let row = json!({

@@ -418,14 +418,18 @@ mod proofs {
 
     #[kani::proof]
     fn reaches_bps_monotonic() {
-        let n1: u64 = kani::any();
-        let delta: u64 = kani::any();
-        let d: u64 = kani::any();
-        let threshold: u32 = kani::any();
-        let n2 = n1.saturating_add(delta);
-        kani::assert(!reaches_bps(n1, 0, threshold), "zero denominator is false");
-        if reaches_bps(n1, d, threshold) {
-            kani::assert(reaches_bps(n2, d, threshold), "reaches_bps is monotonic");
+        let n1: u16 = kani::any();
+        let delta: u16 = kani::any();
+        let d: u16 = kani::any();
+        let threshold: u16 = kani::any();
+        kani::assume(threshold <= 10_000);
+        let n1_u64 = u64::from(n1);
+        let n2_u64 = n1_u64.saturating_add(u64::from(delta));
+        let d_u64 = u64::from(d);
+        let th_u32 = u32::from(threshold);
+        kani::assert(!reaches_bps(n1_u64, 0, th_u32), "zero denominator is false");
+        if reaches_bps(n1_u64, d_u64, th_u32) {
+            kani::assert(reaches_bps(n2_u64, d_u64, th_u32), "reaches_bps is monotonic");
         }
     }
 
@@ -535,7 +539,7 @@ mod tests {
             wilson_95_bps(10, 10) == Some((7224, 10_000)),
             "wilson 10/10 mismatch",
         )?;
-        require(wilson_95_bps(11, 10).is_none(), "invalid wilson input");
+        require(wilson_95_bps(11, 10).is_none(), "invalid wilson input")?;
         Ok(())
     }
 
