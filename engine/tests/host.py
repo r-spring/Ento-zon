@@ -15,6 +15,7 @@ import ctypes
 import json
 import os
 import resource
+import signal
 import struct
 import subprocess
 import sys
@@ -85,7 +86,9 @@ class Session:
 
     def read(self):
         line = self.child.stdout.readline()
-        check(line.endswith(b"\n"), "the engine ended: %r" % self.child.stderr.read())
+        if not line.endswith(b"\n"):
+            # Only now, since this waits for the engine's end.
+            raise Wrong("the engine ended: %r" % self.child.stderr.read())
         if self.shows:
             print("engine " + line.decode().rstrip("\n"))
         return json.loads(line)
@@ -141,6 +144,10 @@ class Session:
         check(found == status, "it returned %s, not %s: %s" % (found, status, errors))
         check(rest == b"", "it wrote more: %r" % rest)
         check(message is None or errors.endswith(": %s\n" % message) or errors == message + "\n", "it said %r" % errors)
+
+
+def too_slow(*_):
+    raise TimeoutError("no answer in time")
 
 
 def counts(**states):
@@ -336,7 +343,9 @@ def main():
         it.stop()
         return 0
     failures = 0
+    signal.signal(signal.SIGALRM, too_slow)
     for run in GOOD + ENDED:
+        signal.alarm(30)
         try:
             run()
         except (Wrong, OSError, ValueError, subprocess.TimeoutExpired) as fault:
