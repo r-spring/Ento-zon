@@ -1,0 +1,403 @@
+//! JSON, checked in full before anything is read from it.
+//!
+//! `check` accepts one object. The other functions are given a frame that passed, and an index where a value
+//! starts. They still check every byte that they use, so a wrong index gives a refusal and not a wrong read.
+
+use crate::bytes::byte;
+use crate::code::Code;
+
+pub const MAX_DEPTH: usize = 16;
+pub const MAX_MEMBERS: usize = 64;
+
+/// The largest integer that every JSON reader keeps exact.
+pub const LARGEST: u64 = 9007199254740991;
+
+// ---- Checking
+
+/// Accepts one object with nothing but blanks around it, and gives where it starts.
+pub fn check(text: &[u8]) -> Result<usize, Code> {
+    let start = skip_blanks(text, 0);
+    if byte(text, start) != b'{' {
+        return Err(Code::Syntax);
+    }
+    let end = object_end(text, start, 1)?;
+    if skip_blanks(text, end) != text.len() {
+        return Err(Code::Syntax);
+    }
+    Ok(start)
+}
+
+fn skip_blanks(text: &[u8], start: usize) -> usize {
+    let mut at = start;
+    loop {
+        match byte(text, at) {
+            b' ' | b'\t' | b'\r' => at += 1,
+            _ => return at,
+        }
+    }
+}
+
+fn value_end(text: &[u8], start: usize, depth: usize) -> Result<usize, Code> {
+    match byte(text, start) {
+        b'{' => object_end(text, start, depth),
+        b'[' => array_end(text, start, depth),
+        b'"' => string_end(text, start),
+        b't' => word_end(text, start, b"true"),
+        b'f' => word_end(text, start, b"false"),
+        b'n' => word_end(text, start, b"null"),
+        _ => number_end(text, start),
+    }
+}
+
+fn object_end(text: &[u8], start: usize, depth: usize) -> Result<usize, Code> {
+    if depth > MAX_DEPTH {
+        return Err(Code::TooDeep);
+    }
+    let mut at = skip_blanks(text, start + 1);
+    if byte(text, at) == b'}' {
+        return Ok(at + 1);
+    }
+    let mut keys = [0usize; MAX_MEMBERS];
+    let mut count = 0usize;
+    loop {
+        let key = at;
+        let key_end = string_end(text, key)?;
+        if count >= MAX_MEMBERS {
+            return Err(Code::TooManyMembers);
+        }
+        if is_repeated(text, &keys, count, key) {
+            return Err(Code::DuplicateKey);
+        }
+        keys[count] = key;
+        count += 1;
+
+        at = member_end(text, key_end, depth)?;
+        match byte(text, at) {
+            b',' => at = skip_blanks(text, at + 1),
+            b'}' => return Ok(at + 1),
+            _ => return Err(Code::Syntax),
+        }
+    }
+}
+
+/// From the end of a key to the byte after its value and any blanks.
+fn member_end(text: &[u8], key_end: usize, depth: usize) -> Result<usize, Code> {
+    let colon = skip_blanks(text, key_end);
+    if byte(text, colon) != b':' {
+        return Err(Code::Syntax);
+    }
+    let end = value_end(text, skip_blanks(text, colon + 1), depth + 1)?;
+    Ok(skip_blanks(text, end))
+}
+
+fn is_repeated(text: &[u8], keys: &[usize], count: usize, key: usize) -> bool {
+    let mut index = 0;
+    while index < count && index < keys.len() {
+        if is_same_string(text, keys[index], key) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn array_end(text: &[u8], start: usize, depth: usize) -> Result<usize, Code> {
+    if depth > MAX_DEPTH {
+        return Err(Code::TooDeep);
+    }
+    let mut at = skip_blanks(text, start + 1);
+    if byte(text, at) == b']' {
+        return Ok(at + 1);
+    }
+    loop {
+        let end = value_end(text, at, depth + 1)?;
+        at = skip_blanks(text, end);
+        match byte(text, at) {
+            b',' => at = skip_blanks(text, at + 1),
+            b']' => return Ok(at + 1),
+            _ => return Err(Code::Syntax),
+        }
+    }
+}
+
+fn word_end(text: &[u8], start: usize, word: &[u8]) -> Result<usize, Code> {
+    let mut index = 0;
+    while index < word.len() {
+        if byte(text, start + index) != byte(word, index) {
+            return Err(Code::Syntax);
+        }
+        index += 1;
+    }
+    Ok(start + index)
+}
+
+fn is_digit(value: u8) -> bool {
+    b'0' <= value && value <= b'9'
+}
+
+fn digits_end(text: &[u8], start: usize) -> Result<usize, Code> {
+    let mut at = start;
+    while is_digit(byte(text, at)) {
+        at += 1;
+    }
+    if at == start { Err(Code::Syntax) } else { Ok(at) }
+}
+
+fn number_end(text: &[u8], start: usize) -> Result<usize, Code> {
+    let first = if byte(text, start) == b'-' { start + 1 } else { start };
+    let mut at = if byte(text, first) == b'0' { first + 1 } else { digits_end(text, first)? };
+    if byte(text, at) == b'.' {
+        at = digits_end(text, at + 1)?;
+    }
+    let mark = byte(text, at);
+    if mark == b'e' || mark == b'E' {
+        let sign = byte(text, at + 1);
+        let digits = if sign == b'+' || sign == b'-' { at + 2 } else { at + 1 };
+        at = digits_end(text, digits)?;
+    }
+    Ok(at)
+}
+
+// ---- Strings
+
+fn string_end(text: &[u8], start: usize) -> Result<usize, Code> {
+    if byte(text, start) != b'"' {
+        return Err(Code::Syntax);
+    }
+    let mut at = start + 1;
+    while byte(text, at) != b'"' {
+        at = character(text, at)?.next;
+    }
+    Ok(at + 1)
+}
+
+#[derive(Clone, Copy)]
+struct Character {
+    code: u32,
+    next: usize,
+}
+
+/// One character of a string, with its escape undone. It refuses text that isn't UTF-8.
+fn character(text: &[u8], at: usize) -> Result<Character, Code> {
+    let first = byte(text, at);
+    if first < 0x20 {
+        return Err(Code::Syntax);
+    }
+    if first == b'\\' {
+        return escape(text, at + 1);
+    }
+    if first < 0x80 {
+        return Ok(Character { code: first as u32, next: at + 1 });
+    }
+    wide_character(text, at, first as u32)
+}
+
+fn wide_character(text: &[u8], at: usize, first: u32) -> Result<Character, Code> {
+    let (length, smallest, start) = if 0xC2 <= first && first <= 0xDF {
+        (2usize, 0x80u32, first - 0xC0)
+    } else if 0xE0 <= first && first <= 0xEF {
+        (3, 0x800, first - 0xE0)
+    } else if 0xF0 <= first && first <= 0xF4 {
+        (4, 0x10000, first - 0xF0)
+    } else {
+        return Err(Code::Syntax);
+    };
+    let mut code = start;
+    let mut index = 1usize;
+    while index < length {
+        let part = byte(text, at + index) as u32;
+        if part < 0x80 || part > 0xBF {
+            return Err(Code::Syntax);
+        }
+        code = code * 64 + (part - 0x80);
+        index += 1;
+    }
+    let is_half = 0xD800 <= code && code <= 0xDFFF;
+    if code < smallest || code > 0x10FFFF || is_half {
+        return Err(Code::Syntax);
+    }
+    Ok(Character { code, next: at + length })
+}
+
+fn escape(text: &[u8], at: usize) -> Result<Character, Code> {
+    let code = match byte(text, at) {
+        b'"' => 0x22u32,
+        b'\\' => 0x5C,
+        b'/' => 0x2F,
+        b'b' => 0x08,
+        b'f' => 0x0C,
+        b'n' => 0x0A,
+        b'r' => 0x0D,
+        b't' => 0x09,
+        b'u' => return unicode_escape(text, at + 1),
+        _ => return Err(Code::Syntax),
+    };
+    Ok(Character { code, next: at + 1 })
+}
+
+fn unicode_escape(text: &[u8], at: usize) -> Result<Character, Code> {
+    let first = four_digits(text, at)?;
+    if first < 0xD800 || 0xDFFF < first {
+        return Ok(Character { code: first, next: at + 4 });
+    }
+    // The first half of a pair needs the second.
+    if 0xDC00 <= first || byte(text, at + 4) != b'\\' || byte(text, at + 5) != b'u' {
+        return Err(Code::Syntax);
+    }
+    let second = four_digits(text, at + 6)?;
+    if second < 0xDC00 || 0xDFFF < second {
+        return Err(Code::Syntax);
+    }
+    Ok(Character { code: 0x10000 + (first - 0xD800) * 1024 + (second - 0xDC00), next: at + 10 })
+}
+
+fn four_digits(text: &[u8], at: usize) -> Result<u32, Code> {
+    let mut code = 0u32;
+    let mut index = 0usize;
+    while index < 4 {
+        let digit = byte(text, at + index);
+        let value = if is_digit(digit) {
+            digit - b'0'
+        } else if b'a' <= digit && digit <= b'f' {
+            digit - b'a' + 10
+        } else if b'A' <= digit && digit <= b'F' {
+            digit - b'A' + 10
+        } else {
+            return Err(Code::Syntax);
+        };
+        code = code * 16 + value as u32;
+        index += 1;
+    }
+    Ok(code)
+}
+
+/// Whether two strings are equal once their escapes are undone.
+fn is_same_string(text: &[u8], left: usize, right: usize) -> bool {
+    let (mut left, mut right) = (left + 1, right + 1);
+    loop {
+        let left_ends = byte(text, left) == b'"';
+        let right_ends = byte(text, right) == b'"';
+        if left_ends || right_ends {
+            return left_ends && right_ends;
+        }
+        let Ok(one) = character(text, left) else { return false };
+        let Ok(other) = character(text, right) else { return false };
+        if one.code != other.code {
+            return false;
+        }
+        left = one.next;
+        right = other.next;
+    }
+}
+
+/// Whether the value is a string that spells this word of ASCII.
+pub fn spells(text: &[u8], start: usize, word: &[u8]) -> bool {
+    if byte(text, start) != b'"' {
+        return false;
+    }
+    let mut at = start + 1;
+    let mut index = 0;
+    while index < word.len() {
+        if byte(text, at) == b'"' {
+            return false;
+        }
+        let Ok(it) = character(text, at) else { return false };
+        if it.code != byte(word, index) as u32 {
+            return false;
+        }
+        at = it.next;
+        index += 1;
+    }
+    byte(text, at) == b'"'
+}
+
+/// Copies a string of visible ASCII, and gives its length. It refuses an empty string, a blank and one that is
+/// longer than the target.
+pub fn copy_label(text: &[u8], start: usize, target: &mut [u8]) -> Result<usize, Code> {
+    if byte(text, start) != b'"' {
+        return Err(Code::WrongType);
+    }
+    let mut at = start + 1;
+    let mut length = 0;
+    while byte(text, at) != b'"' {
+        let it = character(text, at)?;
+        if it.code < 0x21 || 0x7E < it.code || length >= target.len() {
+            return Err(Code::BadIdentifier);
+        }
+        target[length] = it.code as u8;
+        length += 1;
+        at = it.next;
+    }
+    if length == 0 { Err(Code::BadIdentifier) } else { Ok(length) }
+}
+
+// ---- Reading values
+
+pub fn is_null(text: &[u8], start: usize) -> bool {
+    byte(text, start) == b'n'
+}
+
+pub fn is_string(text: &[u8], start: usize) -> bool {
+    byte(text, start) == b'"'
+}
+
+/// Digits only: no sign, fraction, exponent or leading zero, and at most `LARGEST`.
+pub fn counter(text: &[u8], start: usize) -> Result<u64, Code> {
+    let first = byte(text, start);
+    if !is_digit(first) {
+        return Err(if first == b'-' { Code::BadCounter } else { Code::WrongType });
+    }
+    let mut value = 0u64;
+    let mut at = start;
+    while is_digit(byte(text, at)) {
+        // `value` is at most `LARGEST`, so this stays far below the end of a `u64`.
+        value = value * 10 + (byte(text, at) - b'0') as u64;
+        if value > LARGEST {
+            return Err(Code::BadCounter);
+        }
+        at += 1;
+    }
+    match byte(text, at) {
+        b'.' | b'e' | b'E' => Err(Code::BadCounter),
+        _ => Ok(value),
+    }
+}
+
+/// Where the value of an object's member starts.
+pub fn find(text: &[u8], object: usize, name: &[u8]) -> Result<usize, Code> {
+    let mut at = first_key(text, object)?;
+    while byte(text, at) == b'"' {
+        let colon = skip_blanks(text, string_end(text, at)?);
+        let value = skip_blanks(text, colon + 1);
+        if spells(text, at, name) {
+            return Ok(value);
+        }
+        at = next_key(text, value)?;
+    }
+    Err(Code::MissingField)
+}
+
+/// Refuses an object with more members than the ones that its reader has found.
+pub fn has_only(text: &[u8], object: usize, count: usize) -> Result<(), Code> {
+    let mut found = 0;
+    let mut at = first_key(text, object)?;
+    while byte(text, at) == b'"' {
+        let colon = skip_blanks(text, string_end(text, at)?);
+        found += 1;
+        at = next_key(text, skip_blanks(text, colon + 1))?;
+    }
+    if found == count { Ok(()) } else { Err(Code::UnknownField) }
+}
+
+fn first_key(text: &[u8], object: usize) -> Result<usize, Code> {
+    if byte(text, object) != b'{' {
+        return Err(Code::WrongType);
+    }
+    Ok(skip_blanks(text, object + 1))
+}
+
+/// The key after a value, or the object's closing brace.
+fn next_key(text: &[u8], value: usize) -> Result<usize, Code> {
+    let at = skip_blanks(text, value_end(text, value, 1)?);
+    if byte(text, at) == b',' { Ok(skip_blanks(text, at + 1)) } else { Ok(at) }
+}

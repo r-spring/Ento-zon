@@ -1,0 +1,80 @@
+//! Reads sanitized events from standard input, and prints one line of JSON about them.
+//!
+//! It opens no file and no connection, starts no process, and keeps nothing after it ends.
+
+#![targets("x86_64-linux")]
+
+mod accounting;
+mod bytes;
+mod code;
+mod event;
+mod framing;
+mod json;
+mod ledger;
+mod run;
+mod summary;
+mod text;
+
+use crate::bytes::{byte, same, starts_with};
+use crate::framing::{FRAME_BYTES, Next, Reader};
+use crate::ledger::{Ledger, NO_RECORD, RECORDS};
+use crate::run::Run;
+
+const ABOUT: &str = "{\"name\":\"ento-zon\",\"version\":\"0.1.0\",\"wire_versions\":[1],\
+\"toolchain\":\"anthropics/rattle@3237c1496bb7566637d2bacf51c67d8c984d4e56\",\"build\":\"stage0-unproved\",\
+\"topics\":[\"task.lifecycle\",\"run.model\",\"turn.usage\",\"task.outcome\"],\
+\"features\":{\"validate\":true,\"summarize\":true,\"replay\":false,\"addon\":false}}\n";
+
+const HELP: &str = "usage: ento-zon version --json | validate --stdin | summarize --stdin\n";
+const NOT_YET: &str = "unavailable: replay and addon aren't in this version\n";
+
+#[unconfined]
+fn main() -> u8 {
+    let arguments = after_path(os::arguments());
+    if same(arguments, b"version\0--json\0") {
+        return if os::write_all(os::OUTPUT, ABOUT.as_bytes()) { run::COMPLETE } else { run::NO_RESOURCE };
+    }
+    if same(arguments, b"validate\0--stdin\0") {
+        return read_all(false);
+    }
+    if same(arguments, b"summarize\0--stdin\0") {
+        return read_all(true);
+    }
+    let is_planned = starts_with(arguments, b"replay\0") || starts_with(arguments, b"addon\0");
+    let message = if is_planned { NOT_YET } else { HELP };
+    let _ = os::write_all(os::MESSAGES, message.as_bytes());
+    run::USAGE
+}
+
+/// The arguments without the first, which is the program's own path.
+fn after_path(arguments: &'static [u8]) -> &'static [u8] {
+    let mut at = 0;
+    while at < arguments.len() && byte(arguments, at) != 0 {
+        at += 1;
+    }
+    if at < arguments.len() { arguments.split_at(at + 1).1 } else { arguments }
+}
+
+#[unconfined]
+fn read_all(has_aggregate: bool) -> u8 {
+    let mut buffer = [0u8; FRAME_BYTES];
+    let mut records = [NO_RECORD; RECORDS];
+    let mut reader = Reader::new(&mut buffer);
+    let mut pass = Run::new(Ledger::new(&mut records));
+    loop {
+        match reader.next() {
+            Next::Frame(start, end) => {
+                if !pass.take(reader.frame(start, end)) {
+                    break;
+                }
+            }
+            Next::Refused(code) => pass.refuse(code),
+            Next::Failed => {
+                pass.has_failed = true;
+                break;
+            }
+            Next::End => break,
+        }
+    }
+    pass.report(has_aggregate)
+}

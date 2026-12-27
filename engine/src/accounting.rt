@@ -1,0 +1,49 @@
+//! Sums and differences that are exact or absent.
+
+use crate::json::LARGEST;
+
+/// The sum, unless it is too large to be written exactly.
+pub fn add(left: u64, right: u64) -> Option<u64> {
+    if left > LARGEST || right > LARGEST - left { None } else { Some(left + right) }
+}
+
+/// The difference, unless it is negative.
+pub fn subtract(whole: u64, part: u64) -> Option<u64> {
+    if part > whole { None } else { Some(whole - part) }
+}
+
+/// A sum, with how many of its parts were known. An unknown part is counted, and never read as 0.
+#[derive(Clone, Copy)]
+pub struct Tally {
+    sum: Option<u64>,
+    pub known: u64,
+    pub unknown: u64,
+}
+
+pub const NO_TALLY: Tally = Tally { sum: Some(0), known: 0, unknown: 0 };
+
+impl Tally {
+    pub fn add(&mut self, value: u64) {
+        self.known += 1;
+        self.sum = match self.sum {
+            Some(sum) => add(sum, value),
+            None => None,
+        };
+    }
+
+    pub fn miss(&mut self) {
+        self.unknown += 1;
+    }
+
+    /// The sum, if every part was known and there was at least one.
+    pub fn total(&self) -> Option<u64> {
+        if self.unknown > 0 || self.known == 0 { None } else { self.sum }
+    }
+
+    pub fn has_overflowed(&self) -> bool {
+        match self.sum {
+            Some(_) => false,
+            None => true,
+        }
+    }
+}

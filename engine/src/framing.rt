@@ -1,0 +1,109 @@
+//! Splits standard input into frames, in one fixed buffer.
+
+use crate::bytes::{byte, put};
+use crate::code::Code;
+
+/// The longest frame, with its line feed.
+pub const FRAME_BYTES: usize = 65536;
+
+#[derive(Clone, Copy)]
+pub enum Next {
+    /// A frame is in the buffer from the first index up to the second, which is its line feed.
+    Frame(usize, usize),
+    Refused(Code),
+    End,
+    Failed,
+}
+
+#[derive(Drop)]
+pub struct Reader<'a> {
+    buffer: &'a mut [u8],
+    start: usize,
+    /// There is no line feed between `start` and this.
+    scanned: usize,
+    end: usize,
+    is_skipping: bool,
+}
+
+/// The index of the first line feed from one index up to another.
+fn line_feed(text: &[u8], start: usize, end: usize) -> Option<usize> {
+    let mut at = start;
+    while at < end {
+        if byte(text, at) == b'\n' {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(buffer: &'a mut [u8]) -> Reader<'a> {
+        Reader { buffer, start: 0, scanned: 0, end: 0, is_skipping: false }
+    }
+
+    /// The bytes of a frame that `next` gave, without its line feed.
+    pub fn frame(&self, start: usize, end: usize) -> &[u8] {
+        let buffer: &[u8] = self.buffer;
+        if start <= end && end <= buffer.len() { buffer.split_at(end).0.split_at(start).1 } else { &[] }
+    }
+
+    /// The next frame. A frame that is too long is refused once and skipped, and the one after it is read as usual.
+    #[unconfined]
+    pub fn next(&mut self) -> Next {
+        loop {
+            if let Some(at) = line_feed(self.buffer, self.scanned, self.end) {
+                let start = self.start;
+                self.start = at + 1;
+                self.scanned = at + 1;
+                if self.is_skipping {
+                    self.is_skipping = false;
+                    return Next::Refused(Code::Oversized);
+                }
+                return Next::Frame(start, at);
+            }
+            self.make_room();
+            match os::read(self.buffer, self.end) {
+                Some(0) => return self.finish(),
+                Some(count) => self.end += count,
+                None => return Next::Failed,
+            }
+        }
+    }
+
+    /// Moves what is left to the front. If that fills the buffer, the frame is too long.
+    fn make_room(&mut self) {
+        let length = self.end - self.start;
+        if length >= self.buffer.len() || self.is_skipping {
+            self.is_skipping = true;
+            self.end = 0;
+        } else {
+            let mut index = 0;
+            while index < length {
+                let value = byte(self.buffer, self.start + index);
+                put(self.buffer, index, value);
+                index += 1;
+            }
+            self.end = length;
+        }
+        self.start = 0;
+        self.scanned = self.end;
+    }
+
+    /// What was left without a line feed isn't a frame, however complete it looks.
+    fn finish(&mut self) -> Next {
+        let is_oversized = self.is_skipping;
+        let is_truncated = self.end > self.start;
+        self.start = 0;
+        self.scanned = 0;
+        self.end = 0;
+        self.is_skipping = false;
+        if is_oversized {
+            Next::Refused(Code::Oversized)
+        } else if is_truncated {
+            Next::Refused(Code::Truncated)
+        } else {
+            Next::End
+        }
+    }
+}

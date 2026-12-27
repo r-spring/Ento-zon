@@ -1,0 +1,277 @@
+//! One pass over the input: what became of each frame, and what can be claimed at the end.
+
+use crate::code::Code;
+use crate::event::{self, EFFORTS, METRICS, METRIC_NAMES, REASONING_MS, STATES, VERDICTS};
+use crate::ledger::{Change, Ledger};
+use crate::summary::{STATE_COUNT, Summary, summarize};
+use crate::text::Text;
+
+pub const COMPLETE: u8 = 0;
+pub const USAGE: u8 = 2;
+const MALFORMED: u8 = 3;
+const UNSUPPORTED: u8 = 4;
+const INCOMPLETE: u8 = 5;
+pub const NO_RESOURCE: u8 = 6;
+
+/// How many refusals standard error lists. The counts on standard output have them all.
+const LISTED: u64 = 20;
+
+#[derive(Drop)]
+pub struct Run<'a> {
+    ledger: Ledger<'a>,
+    frames: u64,
+    accepted: u64,
+    amended: u64,
+    duplicates: u64,
+    stale: u64,
+    held: u64,
+    conflicting: u64,
+    rejected: u64,
+    unsupported: u64,
+    listed: u64,
+    is_full: bool,
+    pub has_failed: bool,
+}
+
+impl<'a> Run<'a> {
+    pub fn new(ledger: Ledger<'a>) -> Run<'a> {
+        Run {
+            ledger,
+            frames: 0,
+            accepted: 0,
+            amended: 0,
+            duplicates: 0,
+            stale: 0,
+            held: 0,
+            conflicting: 0,
+            rejected: 0,
+            unsupported: 0,
+            listed: 0,
+            is_full: false,
+            has_failed: false,
+        }
+    }
+
+    /// Takes a frame, and returns false if the run has to stop there.
+    #[unconfined]
+    pub fn take(&mut self, frame: &[u8]) -> bool {
+        self.frames += 1;
+        match self.apply(frame) {
+            Ok(change) => self.count(change),
+            Err(code) => {
+                self.count_refusal(code);
+                true
+            }
+        }
+    }
+
+    /// Counts a frame that couldn't even be split off.
+    #[unconfined]
+    pub fn refuse(&mut self, code: Code) {
+        self.frames += 1;
+        self.count_refusal(code);
+    }
+
+    fn apply(&mut self, frame: &[u8]) -> Result<Change, Code> {
+        let envelope = event::read_envelope(frame)?;
+        if !self.ledger.note(&envelope) {
+            return Ok(Change::Full);
+        }
+        let event = event::read_event(frame, &envelope)?;
+        Ok(self.ledger.apply(&event))
+    }
+
+    #[unconfined]
+    fn count(&mut self, change: Change) -> bool {
+        match change {
+            Change::Added => self.accepted += 1,
+            Change::Amended => {
+                self.accepted += 1;
+                self.amended += 1;
+            }
+            Change::Duplicate => self.duplicates += 1,
+            Change::Stale => self.stale += 1,
+            Change::Held => {
+                self.held += 1;
+                self.list("revision_gap");
+            }
+            Change::Conflict => {
+                self.conflicting += 1;
+                self.list("conflict");
+            }
+            Change::Full => {
+                self.is_full = true;
+                self.list("capacity");
+                return false;
+            }
+        }
+        true
+    }
+
+    #[unconfined]
+    fn count_refusal(&mut self, code: Code) {
+        if code.is_unsupported() {
+            self.unsupported += 1;
+        } else {
+            self.rejected += 1;
+        }
+        self.list(code.name());
+    }
+
+    /// Names a frame by its place, and never by what is in it.
+    #[unconfined]
+    fn list(&mut self, reason: &str) {
+        if self.listed >= LISTED {
+            return;
+        }
+        self.listed += 1;
+        let mut text = Text::new();
+        text.raw("frame ");
+        text.digits(self.frames);
+        text.raw(": ");
+        text.raw(reason);
+        text.raw("\n");
+        if let Some(bytes) = text.bytes() {
+            // A closed standard error changes no result.
+            let _ = os::write_all(os::MESSAGES, bytes);
+        }
+    }
+
+    // ---- The end
+
+    fn is_complete(&self, summary: &Summary) -> bool {
+        self.frames > 0
+            && self.rejected == 0
+            && self.unsupported == 0
+            && summary.revision_gaps == 0
+            && summary.conflicts == 0
+            && summary.shared_calls == 0
+            && !summary.has_overflowed()
+            && !self.ledger.has_sequence_gap()
+            && !self.is_full
+            && !self.has_failed
+    }
+
+    fn status(&self, summary: &Summary) -> u8 {
+        if self.is_full || self.has_failed || summary.has_overflowed() {
+            NO_RESOURCE
+        } else if self.rejected > 0 {
+            MALFORMED
+        } else if self.unsupported > 0 {
+            UNSUPPORTED
+        } else if self.is_complete(summary) {
+            COMPLETE
+        } else {
+            INCOMPLETE
+        }
+    }
+
+    /// Prints one line of JSON, and gives the exit status.
+    #[unconfined]
+    pub fn report(&self, has_aggregate: bool) -> u8 {
+        let summary = summarize(&self.ledger);
+        let mut text = Text::new();
+        text.open("{");
+        text.string("report", if has_aggregate { "summary" } else { "validation" });
+        text.number("version", 1);
+        self.write_coverage(&mut text, &summary);
+        if has_aggregate {
+            self.write_aggregate(&mut text, &summary);
+        }
+        text.close("}");
+        text.raw("\n");
+        match text.bytes() {
+            Some(bytes) => {
+                if os::write_all(os::OUTPUT, bytes) { self.status(&summary) } else { NO_RESOURCE }
+            }
+            None => NO_RESOURCE,
+        }
+    }
+
+    fn write_coverage(&self, text: &mut Text, summary: &Summary) {
+        text.string("coverage", if self.is_complete(summary) { "complete" } else { "incomplete" });
+        text.name("reasons");
+        text.open("[");
+        reason(text, self.frames == 0, "empty_input");
+        reason(text, self.rejected > 0, "rejected_frames");
+        reason(text, self.unsupported > 0, "unsupported_frames");
+        reason(text, self.ledger.has_sequence_gap(), "sequence_gap");
+        reason(text, summary.revision_gaps > 0, "revision_gap");
+        reason(text, summary.conflicts > 0, "conflict");
+        reason(text, summary.shared_calls > 0, "shared_call");
+        reason(text, summary.has_overflowed(), "overflow");
+        reason(text, self.is_full, "capacity");
+        reason(text, self.has_failed, "read_failed");
+        text.close("]");
+
+        text.number("frames", self.frames);
+        text.number("accepted", self.accepted);
+        text.number("duplicates", self.duplicates);
+        text.number("amendments", self.amended);
+        text.number("stale", self.stale);
+        text.number("held", self.held);
+        text.number("conflicting", self.conflicting);
+        text.number("rejected", self.rejected);
+        text.number("unsupported", self.unsupported);
+        text.number("unique_events", self.ledger.len() as u64);
+    }
+
+    /// On incomplete coverage every aggregate is null, since the missing part could have changed any of them.
+    fn write_aggregate(&self, text: &mut Text, summary: &Summary) {
+        let shows = self.is_complete(summary);
+        text.optional("tasks", only_if(shows, Some(summary.tasks)));
+        text.name("states");
+        text.open("{");
+        let mut index = 0;
+        while index < STATE_COUNT {
+            text.optional(STATES[index], only_if(shows, Some(summary.states[index])));
+            index += 1;
+        }
+        text.close("}");
+        text.optional("unique_calls", only_if(shows, Some(summary.calls)));
+
+        index = 0;
+        while index < METRICS {
+            // The times have names that a task's own time also uses.
+            let name = if index < REASONING_MS { METRIC_NAMES[index] } else { CALL_TIMES[index - REASONING_MS] };
+            text.optional(name, only_if(shows, summary.metrics[index].total()));
+            index += 1;
+        }
+        text.optional("total", only_if(shows, summary.total()));
+        text.optional("fresh", only_if(shows, summary.fresh()));
+        text.optional("non_reasoning_output", only_if(shows, summary.non_reasoning_output()));
+        write_unknown(text, summary, shows);
+
+        text.optional("task_elapsed_ms", only_if(shows, summary.elapsed_ms.total()));
+        text.choice("served_effort", &EFFORTS, if shows { summary.served_effort.word() } else { event::NO_WORD });
+        text.choice("verdict", &VERDICTS, if shows { summary.verdict.word() } else { event::NO_WORD });
+        text.optional("check_pass_count", only_if(shows, summary.passed.total()));
+        text.optional("check_fail_count", only_if(shows, summary.failed.total()));
+        text.optional("correction_count", only_if(shows, summary.corrections.total()));
+        text.literal("eligible_for_live_selection", "false");
+    }
+}
+
+const CALL_TIMES: [&str; 3] = ["reasoning_ms", "call_elapsed_ms", "tool_wait_ms"];
+
+fn write_unknown(text: &mut Text, summary: &Summary, shows: bool) {
+    text.name("unknown_calls");
+    text.open("{");
+    let mut index = 0;
+    while index < METRICS {
+        let name = if index < REASONING_MS { METRIC_NAMES[index] } else { CALL_TIMES[index - REASONING_MS] };
+        text.optional(name, only_if(shows, Some(summary.metrics[index].unknown)));
+        index += 1;
+    }
+    text.close("}");
+}
+
+fn reason(text: &mut Text, holds: bool, word: &str) {
+    if holds {
+        text.word(word);
+    }
+}
+
+fn only_if(shows: bool, value: Option<u64>) -> Option<u64> {
+    if shows { value } else { None }
+}

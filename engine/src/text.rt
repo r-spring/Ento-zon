@@ -1,0 +1,122 @@
+//! Output, built in one fixed buffer and written at once. It has only the engine's own words and counters.
+
+use crate::bytes::put;
+
+const TEXT_BYTES: usize = 4096;
+
+#[derive(Drop)]
+pub struct Text {
+    bytes: [u8; TEXT_BYTES],
+    length: usize,
+    needs_comma: bool,
+}
+
+impl Text {
+    pub fn new() -> Text {
+        Text { bytes: [0; TEXT_BYTES], length: 0, needs_comma: false }
+    }
+
+    /// What was written, or nothing if it didn't fit.
+    pub fn bytes(&self) -> Option<&[u8]> {
+        if self.length > TEXT_BYTES { None } else { Some(self.bytes.split_at(self.length).0) }
+    }
+
+    fn push(&mut self, value: u8) {
+        put(&mut self.bytes, self.length, value);
+        // Past the end this still counts, up to one, so that `bytes` can tell.
+        if self.length <= TEXT_BYTES {
+            self.length += 1;
+        }
+    }
+
+    pub fn raw(&mut self, text: &str) {
+        let bytes = text.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            self.push(bytes[index]);
+            index += 1;
+        }
+    }
+
+    pub fn digits(&mut self, value: u64) {
+        let mut digits = [0u8; 20];
+        let mut start = 20;
+        let mut rest = value;
+        loop {
+            start -= 1;
+            digits[start] = b'0' + (rest % 10) as u8;
+            rest = rest / 10;
+            if rest == 0 || start == 0 {
+                break;
+            }
+        }
+        while start < 20 {
+            self.push(digits[start]);
+            start += 1;
+        }
+    }
+
+    // ---- JSON
+
+    fn separate(&mut self) {
+        if self.needs_comma {
+            self.push(b',');
+        }
+        self.needs_comma = true;
+    }
+
+    pub fn open(&mut self, bracket: &str) {
+        self.raw(bracket);
+        self.needs_comma = false;
+    }
+
+    pub fn close(&mut self, bracket: &str) {
+        self.raw(bracket);
+        self.needs_comma = true;
+    }
+
+    pub fn name(&mut self, name: &str) {
+        self.word(name);
+        self.push(b':');
+        self.needs_comma = false;
+    }
+
+    /// A string that needs no escapes.
+    pub fn word(&mut self, word: &str) {
+        self.separate();
+        self.push(b'"');
+        self.raw(word);
+        self.push(b'"');
+    }
+
+    pub fn number(&mut self, name: &str, value: u64) {
+        self.name(name);
+        self.digits(value);
+        self.needs_comma = true;
+    }
+
+    pub fn optional(&mut self, name: &str, value: Option<u64>) {
+        match value {
+            Some(value) => self.number(name, value),
+            None => self.literal(name, "null"),
+        }
+    }
+
+    pub fn string(&mut self, name: &str, value: &str) {
+        self.name(name);
+        self.word(value);
+    }
+
+    /// `true`, `false` or `null`.
+    pub fn literal(&mut self, name: &str, value: &str) {
+        self.name(name);
+        self.raw(value);
+        self.needs_comma = true;
+    }
+
+    /// The word at a place in its list, or null if there is none.
+    pub fn choice(&mut self, name: &str, words: &[&str], place: u8) {
+        let index = place as usize;
+        if index < words.len() { self.string(name, words[index]) } else { self.literal(name, "null") }
+    }
+}

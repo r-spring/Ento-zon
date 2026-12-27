@@ -1,0 +1,229 @@
+//! The aggregate of a ledger. It depends only on what the ledger holds, so a replay gives the same one.
+
+use crate::accounting::{NO_TALLY, Tally, add, subtract};
+use crate::event::{
+    CACHE_READ, CACHE_WRITE, INPUT, Label, METRICS, NO_WORD, OUTPUT, OUTCOME, Payload, REASONING,
+    LIFECYCLE, Usage, Verdict,
+};
+use crate::ledger::{Ledger, Record};
+
+pub const STATE_COUNT: usize = 6;
+
+/// A word that all of its sources agree on.
+#[derive(Clone, Copy)]
+pub enum Common {
+    Unseen,
+    Same(u8),
+    Mixed,
+}
+
+impl Common {
+    fn with(self, value: u8) -> Common {
+        match self {
+            Common::Unseen => Common::Same(value),
+            Common::Same(other) => if other == value { self } else { Common::Mixed },
+            Common::Mixed => Common::Mixed,
+        }
+    }
+
+    /// The word's place in its list, or `NO_WORD` if the sources differ or have none.
+    pub fn word(self) -> u8 {
+        match self {
+            Common::Same(value) => value,
+            Common::Unseen => NO_WORD,
+            Common::Mixed => NO_WORD,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Summary {
+    pub tasks: u64,
+    pub states: [u64; STATE_COUNT],
+    pub calls: u64,
+    pub metrics: [Tally; METRICS],
+    pub served_effort: Common,
+    pub verdict: Common,
+    /// These four have an unknown for each task that has no such event.
+    pub elapsed_ms: Tally,
+    pub passed: Tally,
+    pub failed: Tally,
+    pub corrections: Tally,
+    pub revision_gaps: u64,
+    pub conflicts: u64,
+    /// Events that claim a call which an earlier event has. Neither can be counted without doubt.
+    pub shared_calls: u64,
+}
+
+const NOTHING: Summary = Summary {
+    tasks: 0,
+    states: [0; STATE_COUNT],
+    calls: 0,
+    metrics: [NO_TALLY; METRICS],
+    served_effort: Common::Unseen,
+    verdict: Common::Unseen,
+    elapsed_ms: NO_TALLY,
+    passed: NO_TALLY,
+    failed: NO_TALLY,
+    corrections: NO_TALLY,
+    revision_gaps: 0,
+    conflicts: 0,
+    shared_calls: 0,
+};
+
+pub fn summarize(ledger: &Ledger<'_>) -> Summary {
+    let mut summary = NOTHING;
+    let mut index = 0;
+    while let Some(record) = ledger.get(index) {
+        if !is_task_before(ledger, index, &record.task) {
+            add_task(&mut summary, ledger, &record.task);
+        }
+        if record.is_quarantined() {
+            summary.conflicts += 1;
+        } else if record.has_gap() {
+            summary.revision_gaps += 1;
+        }
+        add_record(&mut summary, ledger, index, record);
+        index += 1;
+    }
+    summary
+}
+
+fn add_task(summary: &mut Summary, ledger: &Ledger<'_>, task: &Label) {
+    summary.tasks += 1;
+    if !has_after(ledger, 0, task, LIFECYCLE) {
+        summary.elapsed_ms.miss();
+    }
+    if !has_after(ledger, 0, task, OUTCOME) {
+        summary.passed.miss();
+        summary.failed.miss();
+        summary.corrections.miss();
+    }
+}
+
+fn add_record(summary: &mut Summary, ledger: &Ledger<'_>, index: usize, record: &Record) {
+    match record.settled() {
+        Some(Payload::Lifecycle(it)) => {
+            // Only a task's last state counts. Events are in the order that they first came.
+            if !has_after(ledger, index + 1, &record.task, LIFECYCLE) {
+                let state = it.state as usize;
+                if state < STATE_COUNT {
+                    summary.states[state] += 1;
+                }
+                summary.elapsed_ms.add(it.elapsed_ms);
+            }
+        }
+        Some(Payload::Model(it)) => {
+            summary.served_effort = summary.served_effort.with(it.served_effort);
+        }
+        Some(Payload::Usage(it)) => {
+            if is_call_before(ledger, index, &it.call) {
+                summary.shared_calls += 1;
+            } else {
+                add_usage(summary, &it);
+            }
+        }
+        Some(Payload::Outcome(it)) => add_outcome(summary, &it),
+        None => {}
+    }
+}
+
+fn add_usage(summary: &mut Summary, it: &Usage) {
+    summary.calls += 1;
+    let mut index = 0;
+    while index < METRICS {
+        if it.metrics[index].is_known {
+            summary.metrics[index].add(it.metrics[index].value);
+        } else {
+            summary.metrics[index].miss();
+        }
+        index += 1;
+    }
+}
+
+fn add_outcome(summary: &mut Summary, it: &Verdict) {
+    summary.verdict = summary.verdict.with(it.verdict);
+    summary.passed.add(it.passed);
+    summary.failed.add(it.failed);
+    summary.corrections.add(it.corrections);
+}
+
+// ---- Which events describe the same thing
+
+fn is_task_before(ledger: &Ledger<'_>, index: usize, task: &Label) -> bool {
+    let mut other = 0;
+    while other < index {
+        let Some(record) = ledger.get(other) else { return false };
+        if record.task == *task {
+            return true;
+        }
+        other += 1;
+    }
+    false
+}
+
+/// Whether a task has a settled event of this topic at the index or after it.
+fn has_after(ledger: &Ledger<'_>, index: usize, task: &Label, topic: u8) -> bool {
+    let mut other = index;
+    while let Some(record) = ledger.get(other) {
+        if record.has_settled(topic) && record.task == *task {
+            return true;
+        }
+        other += 1;
+    }
+    false
+}
+
+fn is_call_before(ledger: &Ledger<'_>, index: usize, call: &Label) -> bool {
+    let mut other = 0;
+    while other < index {
+        let Some(record) = ledger.get(other) else { return false };
+        if record.claims(call) {
+            return true;
+        }
+        other += 1;
+    }
+    false
+}
+
+// ---- Derived counters
+
+impl Summary {
+    /// Input and output. How cache writes relate to input isn't settled yet, so any of them withholds this.
+    pub fn total(&self) -> Option<u64> {
+        if self.metrics[CACHE_WRITE].total()? != 0 {
+            return None;
+        }
+        let input = self.metrics[INPUT].total()?;
+        let output = self.metrics[OUTPUT].total()?;
+        add(input, output)
+    }
+
+    /// The total without what was read from a cache.
+    pub fn fresh(&self) -> Option<u64> {
+        let total = self.total()?;
+        let cached = self.metrics[CACHE_READ].total()?;
+        subtract(total, cached)
+    }
+
+    pub fn non_reasoning_output(&self) -> Option<u64> {
+        let output = self.metrics[OUTPUT].total()?;
+        let reasoning = self.metrics[REASONING].total()?;
+        subtract(output, reasoning)
+    }
+
+    /// Whether some sum is too large to be written exactly.
+    pub fn has_overflowed(&self) -> bool {
+        let mut index = 0;
+        while index < METRICS {
+            if self.metrics[index].has_overflowed() {
+                return true;
+            }
+            index += 1;
+        }
+        self.elapsed_ms.has_overflowed()
+            || self.passed.has_overflowed()
+            || self.failed.has_overflowed()
+            || self.corrections.has_overflowed()
+    }
+}

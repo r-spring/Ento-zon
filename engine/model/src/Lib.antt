@@ -1,0 +1,93 @@
+-- A model of two of the engine's rules, with what they promise. AnTT checks it without the Rattle compiler.
+--
+-- It is about these definitions. Nothing yet links them to the code in ../src, which follows them by hand.
+-- Numbers here have no upper end, and `bound` stands for the largest counter.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+record Entry : Type 0 where
+  key : ℕ
+  revision : ℕ
+  value : ℕ
+
+-- For one event, the next revision replaces the entry. A replay and any other revision leave its value.
+advance : Entry → Entry → Entry
+advance new old = cond (eqb new.revision (suc old.revision)) new old
+
+-- `src/ledger.rt` also adds an entry for a new event. This is what it does for one that it has.
+apply : Entry → List Entry → List Entry
+apply new [] = []
+apply new (old ∷ rest) =
+    cond (eqb new.key old.key) (advance new old ∷ rest) (old ∷ apply new rest)
+
+eqb-refl : (n : ℕ) → eqb n n ≡ true
+eqb-refl n = (eqb-eq-true_iff n n).1 refl
+
+cond_same : (test : Bool) (it : Entry) → cond test it it ≡ it
+cond_same true _ = refl
+cond_same false _ = refl
+
+same_key : (new old : Entry) → eqb new.key old.key ≡ true → eqb new.key (advance new old).key ≡ true
+unfolding advance
+same_key new old same = go (eqb new.revision (suc old.revision))
+  where
+    go : (test : Bool) → eqb new.key (cond test new old).key ≡ true
+    go true = eqb-refl new.key
+    go false = same
+
+advance-twice : (new old : Entry) → advance new (advance new old) ≡ advance new old
+unfolding advance
+advance-twice new old = go (eqb new.revision (suc old.revision)) refl
+  where
+    go : (test : Bool)
+        → eqb new.revision (suc old.revision) ≡ test
+        → cond (eqb new.revision (suc (cond test new old).revision)) new (cond test new old)
+          ≡ cond test new old
+    go true _ = cond_same (eqb new.revision (suc new.revision)) new
+    go false is_false = ap (λ it. cond it new old) is_false
+
+-- A redelivery changes nothing: taking an event twice is taking it once.
+pub apply-twice : (new : Entry) (state : List Entry) → apply new (apply new state) ≡ apply new state
+unfolding apply
+apply-twice new [] = refl
+apply-twice new (old ∷ rest) = go (eqb new.key old.key) refl (apply-twice new rest)
+  where
+    go : (test : Bool)
+        → eqb new.key old.key ≡ test
+        → apply new (apply new rest) ≡ apply new rest
+        → apply new (cond test (advance new old ∷ rest) (old ∷ apply new rest))
+          ≡ cond test (advance new old ∷ rest) (old ∷ apply new rest)
+    go true same _ =
+        ap (λ it. cond it (advance new (advance new old) ∷ rest) (advance new old ∷ apply new rest))
+          (same_key new old same)
+        ∙ ap (λ it. it ∷ rest) (advance-twice new old)
+    go false other again =
+        ap (λ it. cond it (advance new old ∷ apply new rest) (old ∷ apply new (apply new rest))) other
+        ∙ ap (λ it. old ∷ it) again
+
+keep_if : Bool → ℕ → Option ℕ
+keep_if true total = some total
+keep_if false _ = none
+
+-- `add` in `src/accounting.rt`.
+checked_add : (bound a b : ℕ) → Option ℕ
+checked_add bound a b = keep_if (leb (a + b) bound) (a + b)
+
+-- A sum that is given is never above the bound.
+pub checked_add-le : (bound a b total : ℕ) → checked_add bound a b ≡ some total → total ≤ bound
+unfolding checked_add keep_if
+checked_add-le bound a b total found = go (leb (a + b) bound) refl found
+  where
+    go : (test : Bool)
+        → leb (a + b) bound ≡ test
+        → keep_if test (a + b) ≡ some total
+        → total ≤ bound
+    go true fits same =
+        subst (λ it. it ≤ bound) (some-injective (a + b) total same)
+          ((leb-eq-true_iff (a + b) bound).0 fits)
+    go false _ never = absurd (none-ne-some total never)

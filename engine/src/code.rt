@@ -1,0 +1,52 @@
+//! Why a frame was refused. A code never carries any of the input.
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    Oversized,
+    Truncated,
+    Syntax,
+    TooDeep,
+    TooManyMembers,
+    DuplicateKey,
+    WrongType,
+    MissingField,
+    UnknownField,
+    BadIdentifier,
+    BadCounter,
+    Inconsistent,
+    UnknownMethod,
+    UnknownTopic,
+    UnknownValue,
+}
+
+impl Code {
+    pub fn name(self) -> &'static str {
+        match self {
+            Code::Oversized => "oversized",
+            Code::Truncated => "truncated",
+            Code::Syntax => "syntax",
+            Code::TooDeep => "too_deep",
+            Code::TooManyMembers => "too_many_members",
+            Code::DuplicateKey => "duplicate_key",
+            Code::WrongType => "wrong_type",
+            Code::MissingField => "missing_field",
+            Code::UnknownField => "unknown_field",
+            Code::BadIdentifier => "bad_identifier",
+            Code::BadCounter => "bad_counter",
+            Code::Inconsistent => "inconsistent",
+            Code::UnknownMethod => "unknown_method",
+            Code::UnknownTopic => "unknown_topic",
+            Code::UnknownValue => "unknown_value",
+        }
+    }
+
+    /// Whether the frame is well formed, but uses something that this version doesn't know.
+    pub fn is_unsupported(self) -> bool {
+        match self {
+            Code::UnknownMethod => true,
+            Code::UnknownTopic => true,
+            Code::UnknownValue => true,
+            _ => false,
+        }
+    }
+}
