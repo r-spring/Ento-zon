@@ -97,6 +97,7 @@ build_full() {
   fetch
   mkdir -p "$BASE/out"
   measured "Rattle's own compiler" "$compiler" build --unproved --crate-name ento_zon --output "$BASE/out/ento-zon-full" \
+    --table-space 16777216 \
     --library-crates core,os "core=$library/core/src/lib.rt" "os=$engine/os/lib.rt,core" "ento_zon=$engine/src/main.rt,core,os"
   ls -l "$BASE/out/ento-zon-full"
   sha256sum "$BASE/out/ento-zon-full"

@@ -114,6 +114,8 @@ expect conflict summarize 5 "$withheld and .reasons == [\"conflict\"] and .confl
 expect moved-event summarize 5 "$withheld and .reasons == [\"conflict\"]" < "$scratch/in"
 { usage 1 t1 e1 c1 10 0 0 5 0; usage 2 t1 e2 c1 10 0 0 5 0; } > "$scratch/in"
 expect shared-call summarize 5 "$withheld and .reasons == [\"shared_call\"]" < "$scratch/in"
+{ usage 1 t1 e1 c1 10 0 0 5 0; usage 2 t2 e2 c1 10 0 0 5 0; usage 3 t1 e3 c1 10 0 0 5 0 | sed 's/"r1"/"r2"/'; } > "$scratch/in"
+expect same-name-in-other-runs summarize 0 '.unique_calls == 3 and .total == 45' < "$scratch/in"
 expect empty summarize 5 "$withheld and .reasons == [\"empty_input\"]" < /dev/null
 
 # ---- Unknown values
@@ -121,6 +123,9 @@ expect empty summarize 5 "$withheld and .reasons == [\"empty_input\"]" < /dev/nu
 { usage 1 t1 e1 c1 10 0 0 5 1; usage 2 t1 e2 c2 10 0 0 null null; } > "$scratch/in"
 expect unknown-output summarize 0 '.coverage == "complete" and .input == 20 and .output == null and .total == null
   and .fresh == null and .unknown_calls.output == 1 and .task_elapsed_ms == null' < "$scratch/in"
+{ usage 1 t1 e1 c1 10 0 0 5 1; usage 2 t1 e2 c2 10 0 0 5 1 | sed 's/"input":{"value":10,"unit":"tokens","method":"reported"/"input":{"value":10,"unit":"tokens","method":"estimated"/'; } > "$scratch/in"
+expect estimate summarize 0 '.coverage == "complete" and .input == null and .total == null and .output == 10
+  and .estimated_calls.input == 1 and .unknown_calls.input == 0' < "$scratch/in"
 usage 1 t1 e1 c1 10 0 3 5 1 > "$scratch/in"
 expect cache-writes summarize 0 '.cache_write == 3 and .input == 10 and .total == null and .fresh == null' < "$scratch/in"
 { verdict 1 t1 e1 1 pass 2; verdict 2 t2 e2 1 unreviewed 1; } > "$scratch/in"

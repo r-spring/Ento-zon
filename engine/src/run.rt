@@ -240,7 +240,8 @@ impl<'a> Run<'a> {
         text.optional("total", only_if(shows, summary.total()));
         text.optional("fresh", only_if(shows, summary.fresh()));
         text.optional("non_reasoning_output", only_if(shows, summary.non_reasoning_output()));
-        write_unknown(text, summary, shows);
+        write_calls(text, "unknown_calls", summary, shows, false);
+        write_calls(text, "estimated_calls", summary, shows, true);
 
         text.optional("task_elapsed_ms", only_if(shows, summary.elapsed_ms.total()));
         text.choice("served_effort", &EFFORTS, if shows { summary.served_effort.word() } else { event::NO_WORD });
@@ -254,13 +255,16 @@ impl<'a> Run<'a> {
 
 const CALL_TIMES: [&str; 3] = ["reasoning_ms", "call_elapsed_ms", "tool_wait_ms"];
 
-fn write_unknown(text: &mut Text, summary: &Summary, shows: bool) {
-    text.name("unknown_calls");
+/// For each metric, how many calls have only an estimate, or nothing at all.
+fn write_calls(text: &mut Text, title: &str, summary: &Summary, shows: bool, is_estimated: bool) {
+    text.name(title);
     text.open("{");
     let mut index = 0;
     while index < METRICS {
         let name = if index < REASONING_MS { METRIC_NAMES[index] } else { CALL_TIMES[index - REASONING_MS] };
-        text.optional(name, only_if(shows, Some(summary.metrics[index].unknown)));
+        let tally = &summary.metrics[index];
+        let count = if is_estimated { tally.estimated } else { tally.unknown };
+        text.optional(name, only_if(shows, Some(count)));
         index += 1;
     }
     text.close("}");

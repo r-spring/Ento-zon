@@ -117,7 +117,7 @@ fn add_record(summary: &mut Summary, ledger: &Ledger<'_>, index: usize, record: 
             summary.served_effort = summary.served_effort.with(it.served_effort);
         }
         Some(Payload::Usage(it)) => {
-            if is_call_before(ledger, index, &it.call) {
+            if is_call_before(ledger, index, &record.task, &it) {
                 summary.shared_calls += 1;
             } else {
                 add_usage(summary, &it);
@@ -132,7 +132,9 @@ fn add_usage(summary: &mut Summary, it: &Usage) {
     summary.calls += 1;
     let mut index = 0;
     while index < METRICS {
-        if it.metrics[index].is_known {
+        if it.metrics[index].is_estimated() {
+            summary.metrics[index].estimate();
+        } else if it.metrics[index].is_known {
             summary.metrics[index].add(it.metrics[index].value);
         } else {
             summary.metrics[index].miss();
@@ -174,11 +176,11 @@ fn has_after(ledger: &Ledger<'_>, index: usize, task: &Label, topic: u8) -> bool
     false
 }
 
-fn is_call_before(ledger: &Ledger<'_>, index: usize, call: &Label) -> bool {
+fn is_call_before(ledger: &Ledger<'_>, index: usize, task: &Label, usage: &Usage) -> bool {
     let mut other = 0;
     while other < index {
         let Some(record) = ledger.get(other) else { return false };
-        if record.claims(call) {
+        if record.claims(task, usage) {
             return true;
         }
         other += 1;

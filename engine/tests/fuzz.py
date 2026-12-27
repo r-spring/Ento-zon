@@ -199,7 +199,7 @@ def payload_of(topic, record):
 
 class Tally:
     def __init__(self):
-        self.sum, self.known, self.unknown = 0, 0, 0
+        self.sum, self.known, self.unknown, self.estimated = 0, 0, 0, 0
 
     def add(self, value):
         if value is None:
@@ -211,7 +211,7 @@ class Tally:
 
     @property
     def total(self):
-        return self.sum if self.known and not self.unknown else None
+        return self.sum if self.known and not self.unknown and not self.estimated else None
 
     @property
     def is_over(self):
@@ -327,12 +327,16 @@ class Model:
             elif topic == "model":
                 efforts.add(rest[5])
             elif topic == "usage":
-                if rest[3] in calls:
+                call = it["task"], rest[0], rest[3]
+                if call in calls:
                     shared += 1
                     continue
-                calls.add(rest[3])
-                for tally, (value, _, _) in zip(metrics, rest[4]):
-                    tally.add(value)
+                calls.add(call)
+                for tally, (value, method, _) in zip(metrics, rest[4]):
+                    if method == "estimated":
+                        tally.estimated += 1
+                    else:
+                        tally.add(value)
             else:
                 reviewed.add(it["task"])
                 verdicts.add(rest[0])
@@ -378,6 +382,7 @@ class Model:
             out["non_reasoning_output"] = show(
                 totals[3] - totals[4] if None not in (totals[3], totals[4]) and totals[4] <= totals[3] else None)
             out["unknown_calls"] = {name: show(it.unknown) for name, it in zip(SHOWN, metrics)}
+            out["estimated_calls"] = {name: show(it.estimated) for name, it in zip(SHOWN, metrics)}
             out["task_elapsed_ms"] = show(elapsed.total)
             out["served_effort"] = show(next(iter(efforts)) if len(efforts) == 1 else None)
             out["verdict"] = show(next(iter(verdicts)) if len(verdicts) == 1 else None)

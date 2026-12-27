@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""host.py PROGRAM [--show]
+"""host.py PROGRAM [--show] [--strict]
 
 A synthetic host for the engine's session, as Entomatica's docs/addons/v1/README.md defines protocol 1. It sends
 only made-up records, and opens no board. With --show it prints one session and checks nothing else.
 
-Most sessions run under the limits that Entomatica sets on Linux: the same list of system calls, 128 MiB of address
-space, no file writes, an empty environment, and the bare name `addon` with no arguments. It doesn't make the
-namespaces or the empty root, so passing here says nothing about isolation.
+Each session runs under the limits that Entomatica sets on Linux: 128 MiB of address space, no file writes, an empty
+environment, and its list of system calls with one more, `rt_sigprocmask`. Every program that Rattle builds makes that
+call as it starts, and stops if it is refused, so Entomatica has to allow it before it can run this one. With --strict
+the list is exactly Entomatica's. Nothing here makes the namespaces or the empty root, so passing says nothing about
+isolation.
 """
 
 import ctypes
@@ -25,6 +27,8 @@ PROGRAM = os.path.realpath(sys.argv[1])
 # read, write, mmap, munmap, brk, exit, clock_gettime and exit_group, as in Entomatica's src/addons/linux.rs. The
 # host starts a sealed image with execveat, and this starts the program with execve.
 ALLOWED = [0, 1, 9, 11, 12, 60, 228, 231, 59]
+if "--strict" not in sys.argv:
+    ALLOWED.append(14)
 
 
 def confine():

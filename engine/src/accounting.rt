@@ -18,9 +18,11 @@ pub struct Tally {
     sum: Option<u64>,
     pub known: u64,
     pub unknown: u64,
+    /// Parts that are only estimates. Like an unknown one, any of them withholds the total.
+    pub estimated: u64,
 }
 
-pub const NO_TALLY: Tally = Tally { sum: Some(0), known: 0, unknown: 0 };
+pub const NO_TALLY: Tally = Tally { sum: Some(0), known: 0, unknown: 0, estimated: 0 };
 
 impl Tally {
     pub fn add(&mut self, value: u64) {
@@ -35,9 +37,13 @@ impl Tally {
         self.unknown += 1;
     }
 
-    /// The sum, if every part was known and there was at least one.
+    pub fn estimate(&mut self) {
+        self.estimated += 1;
+    }
+
+    /// The sum, if every part was known exactly and there was at least one.
     pub fn total(&self) -> Option<u64> {
-        if self.unknown > 0 || self.known == 0 { None } else { self.sum }
+        if self.unknown > 0 || self.estimated > 0 || self.known == 0 { None } else { self.sum }
     }
 
     pub fn has_overflowed(&self) -> bool {

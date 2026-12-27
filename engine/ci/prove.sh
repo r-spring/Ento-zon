@@ -56,6 +56,8 @@ rattle_binary(
     name = "ento_zon",
     # Its constants hold an `Option`, whose layout is known only in `core`.
     const_eval = True,
+    # The usual 256 MiB doesn't fit in the 128 MiB of address space that Entomatica gives an add-on.
+    table_space = 16777216,
     deps = [
         "//ento/host",
         "//library/std",

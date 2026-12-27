@@ -28,6 +28,7 @@ const UNITS: [&str; 2] = ["tokens", "ms"];
 
 /// The place of a word that is null, in any of the lists above.
 pub const NO_WORD: u8 = 255;
+const ESTIMATED_METHOD: u8 = 2;
 const UNKNOWN_METHOD: u8 = 3;
 
 pub const METRICS: usize = 8;
@@ -95,6 +96,13 @@ pub struct Metric {
     reason: u8,
 }
 
+impl Metric {
+    /// An estimate is never added to a total that is said to be exact.
+    pub fn is_estimated(&self) -> bool {
+        self.method == ESTIMATED_METHOD
+    }
+}
+
 const NO_METRIC: Metric = Metric { is_known: false, value: 0, method: UNKNOWN_METHOD, reason: NO_WORD };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -116,7 +124,7 @@ pub struct Model {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Usage {
-    run: Label,
+    pub run: Label,
     prompt: Label,
     turn: Label,
     pub call: Label,
