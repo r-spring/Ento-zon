@@ -15,11 +15,12 @@ source_folder=$BASE/repo
 engine=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export ANTT=$BASE/bin/antt
 
-# The parts of the source that AnTT's build and stage 0 read. It leaves out Mathlib, std and the examples.
+# The parts of the source that AnTT's build and stage 0 read. It leaves out Mathlib, std's code and the examples.
 fetch() {
-  [ -e "$source_folder/rattle/reference/stage0/stage0.sh" ] && return
-  git clone --quiet --filter=blob:none --no-checkout --depth 1 https://github.com/anthropics/rattle.git "$source_folder"
-  git -C "$source_folder" fetch --quiet --depth 1 --filter=blob:none origin "$RATTLE"
+  if [ ! -e "$source_folder/.git" ]; then
+    git clone --quiet --filter=blob:none --no-checkout --depth 1 https://github.com/anthropics/rattle.git "$source_folder"
+    git -C "$source_folder" fetch --quiet --depth 1 --filter=blob:none origin "$RATTLE"
+  fi
   git -C "$source_folder" sparse-checkout set --no-cone --stdin < "$engine/ci/rattle-paths"
   git -C "$source_folder" checkout --quiet --detach "$RATTLE"
   [ "$(git -C "$source_folder" rev-parse HEAD)" = "$RATTLE" ]

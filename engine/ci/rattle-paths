@@ -37,6 +37,7 @@
 /rattle/compiler/syntax/
 /rattle/library/core/src/
 /rattle/library/core/specs/Text/Char.antt
+/rattle/library/std/specs/
 /rattle/library/third_party/
 /rattle/third_party/
 /x86-model/x86/NOTICE

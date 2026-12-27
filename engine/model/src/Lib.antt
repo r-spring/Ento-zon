@@ -10,17 +10,17 @@ from std.List use List, [], ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
-record Entry : Type 0 where
+pub record Entry : Type 0 where
   key : ℕ
   revision : ℕ
   value : ℕ
 
 -- For one event, the next revision replaces the entry. A replay and any other revision leave its value.
-advance : Entry → Entry → Entry
+pub advance : Entry → Entry → Entry
 advance new old = cond (eqb new.revision (suc old.revision)) new old
 
 -- `src/ledger.rt` also adds an entry for a new event. This is what it does for one that it has.
-apply : Entry → List Entry → List Entry
+pub apply : Entry → List Entry → List Entry
 apply new [] = []
 apply new (old ∷ rest) =
     cond (eqb new.key old.key) (advance new old ∷ rest) (old ∷ apply new rest)
@@ -75,7 +75,7 @@ keep_if true total = some total
 keep_if false _ = none
 
 -- `add` in `src/accounting.rt`.
-checked_add : (bound a b : ℕ) → Option ℕ
+pub checked_add : (bound a b : ℕ) → Option ℕ
 checked_add bound a b = keep_if (leb (a + b) bound) (a + b)
 
 -- A sum that is given is never above the bound.
