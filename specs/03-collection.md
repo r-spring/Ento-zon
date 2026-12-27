@@ -6,7 +6,7 @@
 
 Own Entomatica src/measurement/ and tests/measurement/ only. Begin with a pure normalizer taking synthetic typed provider events. Maintain personal fixtures there. The integration owner wires src/lib.rs, src/transcripts.rs, board lifecycle callbacks, the CLI, Settings, and consent to the public projection. Send proposed function signatures as a lane-local integration note. Never modify vendor/longhorizen, existing study databases, unrelated accounts, the current pilot files or other lanes.
 
-Start from the shared events.jsonl and expected.json. Generate raw synthetic inputs that should yield those records. The host can be absent. Production reads need 01 consent and a supported adapter. Do not depend on the Rattle executable to prove normalization.
+Start from the shared events.jsonl and expected.json. Generate raw synthetic inputs that should yield those records. The host can be absent. Production reads need 01 consent and a supported adapter. Do not depend on the engine to prove normalization.
 
 ## C1 · Eligibility and privacy
 

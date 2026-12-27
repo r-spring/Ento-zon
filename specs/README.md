@@ -9,7 +9,7 @@ Security and privacy come first. Flexibility and transparency are mandatory for 
 | Lane | Individual specification | Main decision |
 |---|---|---|
 | 01 | 01-addons.md | Which host controls are sufficient for each operating system? |
-| 02 | 02-engine.md | Can an independent Rattle CLI and hosted adapter agree on one stream? |
+| 02 | 02-engine.md | Can an independent CLI and hosted adapter agree on one stream? |
 | 03 | 03-collection.md | Which signals are observable and attributable at each scope? |
 | 04 | 04-validation.md | Which metrics are reliable enough for each use? |
 | 05 | 05-selection.md | When is an alternative demonstrably suitable, and when must advice be withheld? |
@@ -41,7 +41,7 @@ Return — Synthetic fixture transcript, grant decision table and platform suppo
 
 Target Ento-zon. Own `engine/` exclusively. Read 02-engine.md.
 
-First assignment — Propose the pinned Rattle toolchain and implement the bounded standalone reader against synthetic frames.
+First assignment — Propose the pinned Rust toolchain and implement the bounded standalone reader against synthetic frames.
 
 Return — Feasibility report, deterministic summary, proof status and unsupported targets.
 
@@ -105,7 +105,7 @@ Own all paths not explicitly assigned. In Entomatica these include src/addons.rs
 |---|---|---|---|
 | G0 | Freeze ownership, baseline, topic vocabulary and fixtures | Versioned contracts and accepted scope | Independent design work |
 | G1 | 01 host, fixture counter and wiki reference | Platform-specific isolation, revocation, projection and recovery evidence | Data-only preview |
-| G2 | 02 standalone first, then host connection | Rattle feasibility, summary parity, provenance and supported platform | Standalone sanitized input |
+| G2 | 02 standalone first, then host connection | Toolchain and proof feasibility, summary parity, provenance and supported platform | Standalone sanitized input |
 | G3 | 03 first provider, then each remaining adapter independently | Consent, lineage, parent accounting and pilot coverage | Disable affected adapter |
 | G4 | 04 validation against a fixed dataset | Per-decision eligibility, bias and reproducible exclusions | Descriptive results only |
 | G5 | 05 shadow comparison and later held-out evaluation | Approved quality policy, supported savings, dated evidence and rollback | Manual model choice |

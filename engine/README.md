@@ -1,14 +1,14 @@
 # The Ento-zon engine
 
-A command, written in [Rattle](https://github.com/anthropics/rattle), that reads sanitized events and prints one line of JSON about them, or answers Entomatica's host as an add-on. It opens no file but the one that `replay` is given, opens no connection, starts no process, calls no provider, and keeps nothing after it ends.
+A command that reads sanitized events and prints one line of JSON about them, or answers Entomatica's host as an add-on. It opens no file but the one that `replay` is given, opens no connection, starts no process, calls no provider, and keeps nothing after it ends.
 
-**Status: it builds on x86-64 Linux, passes its tests on synthetic input, and Rattle's own compiler has proved it memory safe.** That its totals are right is tested and not proved. As an add-on it needs a version of Entomatica whose Linux sandbox allows `rt_sigprocmask`, as [integration.md](integration.md) explains. Entomatica's own host ran it in such a sandbox. [transcript.md](transcript.md) shows it running, [toolchain.md](toolchain.md) says how it is built and what has to be trusted, and [integration.md](integration.md) has the open contract questions.
+**Status: not written yet.** It will be written in Rust, with its totals checked by machine proof (Kani, and Verus where that isn't enough), so that it runs on Windows and Linux alike. This file says what it has to do, and `tests/` checks that of any build. [integration.md](integration.md) has the open contract questions.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `ento-zon version --json` | Prints the version, the pinned toolchain and the features that exist |
+| `ento-zon version --json` | Prints the version, the toolchain and the features that exist |
 | `ento-zon validate --stdin` | Checks each frame, and counts what was accepted, repeated, refused and unsupported |
 | `ento-zon summarize --stdin` | Does the same, and adds the totals |
 | `ento-zon replay --input FILE` | The same as `summarize`, from a file |
@@ -48,35 +48,10 @@ A session tells the host nothing about totals, since protocol 1 has no message f
 
 ## Limits
 
-65,536 bytes in a frame with its line feed, 16 levels of nesting, 64 members in an object, 128 letters, digits, `_` and `-` in an identifier, 5 streams, 4,096 events, and counters up to 9,007,199,254,740,991. At the 4,097th event the run stops, with exit status 6. It never samples or drops any. The table of events takes 3.8 MB, and the engine works in the 128 MiB of address space that Entomatica allows.
+65,536 bytes in a frame with its line feed, 16 levels of nesting, 64 members in an object, 128 letters, digits, `_` and `-` in an identifier, 5 streams, 4,096 events, and counters up to 9,007,199,254,740,991. At the 4,097th event the run stops, with exit status 6. It never samples or drops any. As an add-on the engine has to work in the 128 MiB of address space that Entomatica allows.
 
-## How it is built up
+## Tests
 
-| File | Responsibility |
-|---|---|
-| `os/lib.rt` | Opening, reading, writing, the command line and the memory for the table of events. The only file with `unsafe`. |
-| `src/bytes.rt` | Reads and writes by index, each with a check |
-| `src/framing.rt` | Splits the input into frames in one fixed buffer |
-| `src/json.rt` | Checks a whole frame before anything is read from it |
-| `src/event.rt` | Turns a frame into a typed event, from closed lists of fields and words |
-| `src/ledger.rt` | Keeps the latest payload of each event, and each stream's place |
-| `src/accounting.rt` | Sums and differences that are exact or absent |
-| `src/summary.rt` | Works out the totals from the ledger |
-| `src/run.rt`, `src/text.rt` | Counts what became of each frame, and prints the result |
-| `src/hosted.rt` | The session with a host |
+`tests/run.sh PROGRAM` has 81 cases, one of which is the 35 sessions of `tests/host.py`. It needs Bash, `jq`, Python 3 and a Linux build of the engine. `tests/fuzz.py` compares a build with a second implementation of the rules on random input, and doesn't cover sessions. `tests/transcript.sh` prints each command with its output.
 
-Specification 02 describes a correction as taking the old contribution out and putting the new one in. Here the ledger keeps only the payload, and totals are worked out from it at the end. The result is the same, with no running total that could keep an old value.
-
-## Proof status
-
-| Claim | Status |
-|---|---|
-| The engine has no undefined behavior, for any input | **Proved on 2026-12-27** by Rattle's own compiler with `ci/prove.sh`, given [what Rattle trusts](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md). It is about a build of `src/` in Rattle's Rust dialect, with `proof/host.rs` in place of `os/lib.rt`. |
-| The engine never stops on an overflow or a bad index, and its totals are right | **Not proved.** In the proved build such a fault would stop the program and not corrupt it. The source has no contracts yet. |
-| The program that `ci/build.sh engine` makes is memory safe | **Not proved.** Stage 0 checks no proof about the source, and this build has the unsafe code of `os/lib.rt`. |
-| A redelivered event changes nothing, and a checked sum is never above its bound | Proved by AnTT about a small model in `model/`: 11 declarations, with no axiom or hole. Nothing links that model to the source. |
-| The machine code matches the compiled form that stage 0 made | AnTT checks this in each build, for a program that never faults. |
-| It behaves as described on synthetic input | Tested: `tests/run.sh` has 81 cases, one of which is the 35 sessions of `tests/host.py`, and all pass with stage 0's build, the full compiler's and the proved one. `tests/fuzz.py` compared the full compiler's build with a second implementation of the rules on 130,813 random inputs, and none differed. It doesn't cover sessions. |
-| It works with Entomatica's host | Tested on 2026-12-27 with `src/addons` of `r-spring/entomatica@3f5be6c`, in that repository's own tests. Over plain pipes it passes as it is. In the Linux sandbox it passes only with `rt_sigprocmask` allowed. |
-
-`tests/run.sh PROGRAM` needs Bash, `jq`, Python 3 and an x86-64 Linux build of the engine. For the proved build, set `BUILD=safety-proved`.
+An earlier engine passed all of these on 2026-12-27. It isn't in this repository any more.

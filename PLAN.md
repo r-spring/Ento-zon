@@ -3,7 +3,7 @@
 ## Delivery order
 
 1. Review the general Entomatica host protocol and threat model. Demonstrate isolation and a harmless counter before enabling any hosted collector. The host owns the protocol. Reconcile the snapshot in ADDONS-DRAFT.md before integration.
-2. After approval, begin a clean Rattle implementation. Pin a reviewed revision of [https://github.com/anthropics/rattle](https://github.com/anthropics/rattle) in remote CI. Establish parsing, bounded storage, arithmetic and proof feasibility with synthetic fixtures. Upstream targets x86-64 Linux. Evaluate WSL2 for standalone Windows use. Require separate evidence of isolation for hosted Windows execution.
+2. After approval, begin the engine in Rust. Pin the toolchain in remote CI. Establish parsing, bounded storage, arithmetic and proof feasibility (Kani, and Verus where needed) with synthetic fixtures. Target Windows and Linux. Require separate evidence of isolation for hosted Windows execution.
 3. Build a standalone command reading normalized local records from files or standard input. Then add a thin optional pipe adapter. Require equal summaries for the same synthetic input with and without Entomatica.
 4. Pilot opt-in measurement. Leave existing collection unchanged. No automatic experiments, routing, spending limits or prompt planner. Review data quality and sample size before any recommendation feature.
 

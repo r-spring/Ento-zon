@@ -1,4 +1,4 @@
-# 02 · Ento-zon standalone Rattle engine
+# 02 · Ento-zon standalone engine
 
 **Outcome** — Feed the same sanitized events to a standalone executable and the isolated add-on. Both return the same counts, unknowns and coverage gaps. Removing either application leaves the other usable. No provider access, board database, network service or editor runtime belongs in the engine.
 
@@ -8,12 +8,12 @@ Own Ento-zon engine/ only, including engine/tests and engine/README.md. Read the
 
 ## E1 · Establish the toolchain boundary
 
-The baseline repository eeeea22 contains a plan and contract snapshot. Start with original Rattle code. At the reviewed [https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56) revision the target is x86-64 Linux. Recheck before selecting a compiler. Treat the compiler front end, runtime assumptions, kernel and host transport as separate trust boundaries. A verified backend does not establish application correctness.
+The baseline repository eeeea22 contains a plan and contract snapshot. The engine is written in Rust, for Windows and Linux. Pure code is proved with Kani, and with Verus where bounded proofs aren't enough. Treat the compiler, the proof tools, runtime assumptions, kernel and host transport as separate trust boundaries. Memory safety does not establish application correctness.
 
-1. Inventory required compiler, prover, standard library, license, runtime and CI runner dependencies. Record exact revisions and reproducible invocation in engine/toolchain.md. Ask the integration owner to wire one remote job with read-only permissions and no provider secrets.
+1. Inventory required compiler, prover, standard library, license, runtime and CI runner dependencies. Record exact revisions and reproducible invocation in engine/README.md. Ask the integration owner to wire one remote job with read-only permissions and no provider secrets.
 2. Prove feasibility using a program that reads a bounded frame, validates unsigned decimal counters, adds safely and emits a one-line summary. Capture build, proof, runtime and unsupported features independently. Never call an unproved component verified.
-3. If bounded I/O, JSON support or proof tooling is missing, isolate the missing primitive in an interface note. Keep pure Rattle functions independently reviewable. No substitution of a second implementation language without a design decision.
-4. Target Linux first. Windows standalone may use manually supplied sanitized input under WSL2 after review. Do not mount user or board folders into a hosted process. Windows hosted capability stays unavailable until the isolation gate in 01 passes.
+3. If bounded I/O, JSON support or proof tooling is missing, isolate the missing primitive in an interface note. Keep pure functions independently reviewable. No substitution of a second implementation language without a design decision.
+4. Target Windows and Linux for standalone use. Do not mount user or board folders into a hosted process. Windows hosted capability stays unavailable until the isolation gate in 01 passes.
 
 ## E2 · Command contracts
 

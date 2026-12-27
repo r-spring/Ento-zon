@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # transcript.sh PROGRAM: runs the engine's commands on the synthetic frames in specs/fixtures, and prints each
-# command with its output and exit status. engine/transcript.md is made from this.
+# command with its output and exit status.
 
 set -uo pipefail
 export LC_ALL=C

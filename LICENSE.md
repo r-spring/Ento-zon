@@ -10,6 +10,4 @@ In short, you may use, change and share it for any purpose that isn't commercial
 
 **Contributions** need a written agreement with the owner before they are merged, so that the whole can still be licensed commercially.
 
-A built program also contains parts of [Rattle](https://github.com/anthropics/rattle), which keep their own licences.
-
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0

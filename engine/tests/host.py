@@ -5,9 +5,8 @@ A synthetic host for the engine's session, as Entomatica's docs/addons/v1/README
 only made-up records, and opens no board. With --show it prints one session and checks nothing else.
 
 Each session runs under the limits that Entomatica sets on Linux: 128 MiB of address space, no file writes, an empty
-environment, and its list of system calls with one more, `rt_sigprocmask`. Every program that Rattle builds makes that
-call as it starts, and stops if it is refused, so Entomatica has to allow it before it can run this one. With --strict
-the list is exactly Entomatica's. Nothing here makes the namespaces or the empty root, so passing says nothing about
+environment, and its list of system calls, `rt_sigprocmask` included. With --strict that one is refused, as in versions of
+Entomatica from before 2026-12-27. Nothing here makes the namespaces or the empty root, so passing says nothing about
 isolation.
 """
 

@@ -20,7 +20,7 @@
       "paths": [
         "engine/"
       ],
-      "start": "Propose the pinned Rattle toolchain and implement the bounded standalone reader against synthetic frames.",
+      "start": "Propose the pinned Rust toolchain and implement the bounded standalone reader against synthetic frames.",
       "deliver": "Feasibility report, deterministic summary, proof status and unsupported targets."
     },
     {

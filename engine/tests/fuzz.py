@@ -4,8 +4,7 @@
 Feeds the engine random, damaged and extreme input, and compares every byte that it prints and its exit status with
 a second implementation of the same rules, which is the `Model` below. All input is made here, and none is real.
 
-The engine is built without proofs, so a wrong index would be undefined and might not crash. That is why this
-compares whole results. It is for a disposable machine: it uses every processor that it is given.
+It compares whole results, since a wrong total doesn't crash. It is for a disposable machine: it uses every processor that it is given.
 
 A case is made from the seed, the worker and the case's number alone. A case that differs is saved in FOLDER.
 """
