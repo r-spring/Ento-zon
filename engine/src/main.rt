@@ -26,6 +26,7 @@ const ABOUT: &str = "{\"name\":\"ento-zon\",\"version\":\"0.1.0\",\"wire_version
 \"features\":{\"validate\":true,\"summarize\":true,\"replay\":false,\"addon\":false}}\n";
 
 const HELP: &str = "usage: ento-zon version --json | validate --stdin | summarize --stdin\n";
+const NO_ROOM: &str = "no_memory\n";
 const NOT_YET: &str = "unavailable: replay and addon aren't in this version\n";
 
 #[unconfined]
@@ -57,10 +58,14 @@ fn after_path(arguments: &'static [u8]) -> &'static [u8] {
 
 #[unconfined]
 fn read_all(has_aggregate: bool) -> u8 {
+    // About 2.4 MB. The stack has 8 MiB, and stage 0's backend would keep several copies of the table there.
+    let Some(records) = os::table(NO_RECORD, RECORDS) else {
+        let _ = os::write_all(os::MESSAGES, NO_ROOM.as_bytes());
+        return run::NO_RESOURCE;
+    };
     let mut buffer = [0u8; FRAME_BYTES];
-    let mut records = [NO_RECORD; RECORDS];
     let mut reader = Reader::new(&mut buffer);
-    let mut pass = Run::new(Ledger::new(&mut records));
+    let mut pass = Run::new(Ledger::new(records));
     loop {
         match reader.next() {
             Next::Frame(start, end) => {

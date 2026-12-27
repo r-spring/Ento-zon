@@ -1,4 +1,4 @@
-//! System calls and the command line. All of the engine's unsafe code is in this file.
+//! System calls, the command line and one table's memory. All of the engine's unsafe code is in this file.
 //!
 //! It is a crate named `os` because only the crates `core`, `alloc`, `os` and `std` may declare a system call.
 //! It stands in for Rattle's own `os` and `std`, which the engine doesn't use.
@@ -59,6 +59,27 @@ pub fn write_all(file: u32, bytes: &[u8]) -> bool {
         }
     }
     true
+}
+
+const PAGE: usize = 4096;
+
+/// A table that is too large for the stack, with this value in each place. It is never given back, so the engine
+/// asks for one only once. `None` means that the system has no room for it.
+pub fn table<T: Copy + 'static>(value: T, count: usize) -> Option<&'static mut [T]> {
+    unsafe {
+        let pages = (count * operations::size_of::<T>() + PAGE - 1) / PAGE;
+        let start = operations::map_pages(pages * PAGE);
+        if operations::addr(start) == 0 {
+            return None;
+        }
+        let items: *mut T = operations::transmute(start);
+        let mut index = 0usize;
+        while index < count {
+            operations::store(items.add(index), value);
+            index += 1;
+        }
+        Some(slice::from_raw_parts_mut(items, count))
+    }
 }
 
 /// Where the arguments start, and where the environment after them does. `core::operations::inputs` has the rest.

@@ -20,5 +20,6 @@ engine/ci/build.sh model || status=$?
 engine/ci/build.sh engine || status=$?
 mkdir -p "$RESULTS/$job"
 cp "$BASE/out/ento-zon" "$RESULTS/$job/" || true
+[ "$status" != 0 ] || engine/tests/transcript.sh "$BASE/out/ento-zon" > "$RESULTS/$job/transcript.txt" || status=$?
 for it in proof.log errors skipped uncompiled stubs; do cp "$BASE/work/$it" "$RESULTS/$job/" 2> /dev/null || true; done
 exit "$status"

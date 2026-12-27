@@ -34,13 +34,13 @@ A command, written in [Rattle](https://github.com/anthropics/rattle), that reads
 
 ## Limits
 
-65,536 bytes in a frame with its line feed, 16 levels of nesting, 64 members in an object, 64 bytes in an identifier, 5 streams, 2,048 events, and counters up to 9,007,199,254,740,991. At the 2,049th event the run stops, with exit status 6. It never samples or drops any.
+65,536 bytes in a frame with its line feed, 16 levels of nesting, 64 members in an object, 64 bytes in an identifier, 5 streams, 4,096 events, and counters up to 9,007,199,254,740,991. At the 4,097th event the run stops, with exit status 6. It never samples or drops any.
 
 ## How it is built up
 
 | File | Responsibility |
 |---|---|
-| `os/lib.rt` | Reading, writing and the command line. The only file with `unsafe`. |
+| `os/lib.rt` | Reading, writing, the command line and the memory for the table of events. The only file with `unsafe`. |
 | `src/bytes.rt` | Reads and writes by index, each with a check |
 | `src/framing.rt` | Splits the input into frames in one fixed buffer |
 | `src/json.rt` | Checks a whole frame before anything is read from it |

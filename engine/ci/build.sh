@@ -4,6 +4,8 @@
 #   antt     fetches the pinned Rattle source and builds its proof checker, AnTT
 #   model    checks the proofs in engine/model with that checker
 #   engine   compiles engine/os and engine/src with Rattle's stage 0, and runs engine/tests
+#   full     does the same with Rattle's own compiler, which has to be at RATTLE_COMPILER. It checks types and
+#            borrows as the language defines them, but proves nothing here either.
 #
 # BASE is the folder for everything that is fetched or built. Its path can't have a space.
 
@@ -89,9 +91,22 @@ build_engine() {
   measured "engine tests" "$engine/tests/run.sh" "$BASE/out/ento-zon"
 }
 
+build_full() {
+  local compiler library=$source_folder/rattle/library
+  compiler=$(realpath "${RATTLE_COMPILER:?where the compiler is}")
+  fetch
+  mkdir -p "$BASE/out"
+  measured "Rattle's own compiler" "$compiler" build --unproved --crate-name ento_zon --output "$BASE/out/ento-zon-full" \
+    --library-crates core,os "core=$library/core/src/lib.rt" "os=$engine/os/lib.rt,core" "ento_zon=$engine/src/main.rt,core,os"
+  ls -l "$BASE/out/ento-zon-full"
+  sha256sum "$BASE/out/ento-zon-full"
+  measured "engine tests" "$engine/tests/run.sh" "$BASE/out/ento-zon-full"
+}
+
 case ${1:-} in
   antt) build_antt ;;
   model) check_model ;;
   engine) build_engine ;;
-  *) sed -n '2,8s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+  full) build_full ;;
+  *) sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac
