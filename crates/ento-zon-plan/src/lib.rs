@@ -476,7 +476,7 @@ mod proofs {
     use super::is_acyclic_3x3;
 
     #[kani::proof]
-    #[kani::unwind(6)]
+    #[kani::unwind(10)]
     fn rejects_self_loops_and_two_cycles() {
         let edges: [bool; 9] = kani::any();
         let has_self_loop = edges[0] || edges[4] || edges[8];
