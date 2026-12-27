@@ -1,0 +1,22 @@
+[package]
+name = "ento-zon-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ento-zon"
+path = "src/main.rs"
+
+[dependencies]
+ento-zon-core = { path = "../ento-zon-core" }
+ento-zon-validate = { path = "../ento-zon-validate" }
+ento-zon-select = { path = "../ento-zon-select" }
+ento-zon-plan = { path = "../ento-zon-plan" }
+ento-zon-store = { path = "../ento-zon-store" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+interprocess = { workspace = true }
+
+[lints]
+workspace = true

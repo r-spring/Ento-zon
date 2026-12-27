@@ -1,0 +1,59 @@
+name: CI
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Show toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+      # Commit Cargo.lock after the first CI run, then pass --locked.
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Lint with Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  proofs:
+    name: Anti-cheat gate and Kani proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Anti-cheat proof gate
+        run: |
+          if git grep -nE 'admit\(|assume\(false|verifier::external_body|kani::should_panic' -- crates; then
+            exit 1
+          else
+            test "$?" = 1
+          fi
+      - name: Install Kani verifier
+        run: |
+          cargo install --locked kani-verifier
+          cargo kani setup
+      - name: Run Kani proofs
+        run: cargo kani --workspace

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ento-zon Dashboard</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="status-dot" aria-hidden="true"></span>
+        <h1>Ento-zon</h1>
+        <span class="pill" id="coverage-pill">Waiting for snapshot</span>
+      </div>
+      <div class="actions">
+        <span class="meta" id="retention-label">Retention: volatile</span>
+        <button type="button" id="btn-refresh">Refresh</button>
+        <button type="button" id="btn-purge" class="danger">Purge data</button>
+        <button type="button" id="btn-purge-confirm" class="danger hidden">Confirm purge</button>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card span-2">
+        <h2>Coverage Matrix</h2>
+        <div class="table-wrap">
+          <table id="coverage-table">
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>Model</th>
+                <th>Effort</th>
+                <th class="num">Calls</th>
+                <th class="num">Metered</th>
+                <th class="num">Served</th>
+                <th class="num">Verdicts</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="coverage-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="coverage-empty">No telemetry frames received yet.</p>
+      </section>
+
+      <section class="card">
+        <h2>Sensitivity Bounds</h2>
+        <div id="sensitivity-panel" class="stack">
+          <p class="empty">No outcome bounds reported yet.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Drift Flags</h2>
+        <ul id="drift-list" class="flag-list"></ul>
+        <p class="empty" id="drift-empty">No drift alerts.</p>
+      </section>
+
+      <section class="card span-2">
+        <h2>Cohort Economics</h2>
+        <div class="table-wrap">
+          <table id="cohort-table">
+            <thead>
+              <tr>
+                <th>Cohort</th>
+                <th>Difficulty</th>
+                <th class="num">Samples</th>
+                <th class="num">Fresh Tokens</th>
+                <th class="num">Cost / Accepted Goal</th>
+                <th>Eligibility</th>
+              </tr>
+            </thead>
+            <tbody id="cohort-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="cohort-empty">No cohort economics available yet.</p>
+      </section>
+
+      <section class="card span-2">
+        <h2>Record Verdict &amp; Tag</h2>
+        <form id="verdict-form" class="verdict-row">
+          <label class="field">
+            <span>Task ID</span>
+            <input id="verdict-task-id" type="number" min="1" step="1" placeholder="109" required />
+          </label>
+          <label class="field">
+            <span>Intervention Tag</span>
+            <select id="verdict-tag">
+              <option value="">None</option>
+              <option value="clarification">clarification</option>
+              <option value="scope_change">scope_change</option>
+              <option value="correction">correction</option>
+              <option value="approval">approval</option>
+              <option value="capacity">capacity</option>
+              <option value="environment">environment</option>
+              <option value="other">other</option>
+              <option value="unknown">unknown</option>
+            </select>
+          </label>
+          <label class="confirm-check">
+            <input id="verdict-confirm" type="checkbox" />
+            <span>Confirm user verdict</span>
+          </label>
+          <div class="verdict-buttons" role="group" aria-label="Verdict actions">
+            <button type="button" data-verdict="pass" class="ok">Pass</button>
+            <button type="button" data-verdict="partial" class="warn">Partial</button>
+            <button type="button" data-verdict="rejected" class="danger">Rejected</button>
+            <button type="button" data-verdict="withdrawn">Withdrawn</button>
+          </div>
+        </form>
+        <p class="meta" id="verdict-status" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="card span-2">
+        <h2>Advice Overrides vs Outcomes</h2>
+        <div class="table-wrap">
+          <table id="audit-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Decision</th>
+                <th>Recommended</th>
+                <th>Selected</th>
+                <th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody id="audit-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="audit-empty">No advisory overrides logged.</p>
+      </section>
+    </main>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>

@@ -1,0 +1,290 @@
+:root {
+  color-scheme: dark light;
+  --ez-bg: var(--ea-bg, #14171d);
+  --ez-panel: var(--ea-panel, #1c212b);
+  --ez-fg: var(--ea-fg, #e6ebf2);
+  --ez-muted: var(--ea-muted, #9aa4b2);
+  --ez-border: var(--ea-border, #2e3645);
+  --ez-accent: var(--ea-accent, #5aa2ff);
+  --ez-ok: var(--ea-ok, #3fb950);
+  --ez-warn: var(--ea-warn, #d29922);
+  --ez-err: var(--ea-err, #f85149);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 12px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  background: var(--ez-bg);
+  color: var(--ez-fg);
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--ez-panel);
+  border: 1px solid var(--ez-border);
+  border-radius: 8px;
+}
+
+.brand,
+.actions,
+.verdict-row,
+.verdict-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+h2 {
+  margin: 0 0 8px 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ez-muted);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ez-muted);
+}
+
+.dot.ok {
+  background: var(--ez-ok);
+}
+
+.dot.warn {
+  background: var(--ez-warn);
+}
+
+.dot.err {
+  background: var(--ez-err);
+}
+
+.pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ez-border);
+  font-size: 12px;
+  color: var(--ez-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.pill.ok {
+  border-color: var(--ez-ok);
+  color: var(--ez-ok);
+}
+
+.pill.warn {
+  border-color: var(--ez-warn);
+  color: var(--ez-warn);
+}
+
+.pill.err {
+  border-color: var(--ez-err);
+  color: var(--ez-err);
+}
+
+.meta {
+  color: var(--ez-muted);
+  font-size: 12px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.span-2 {
+  grid-column: span 2;
+}
+
+@media (max-width: 780px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .span-2 {
+    grid-column: span 1;
+  }
+}
+
+.card {
+  background: var(--ez-panel);
+  border: 1px solid var(--ez-border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ez-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+th {
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--ez-muted);
+}
+
+.num {
+  text-align: right;
+}
+
+.empty {
+  margin: 8px 0 0 0;
+  color: var(--ez-muted);
+  font-size: 12px;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bound-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bound-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bound-track {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ez-bg);
+  border: 1px solid var(--ez-border);
+  overflow: hidden;
+}
+
+.bound-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--ez-accent);
+  opacity: 0.75;
+}
+
+.flag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.flag-item {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ez-border);
+  font-size: 12px;
+}
+
+.flag-item.warn {
+  border-color: var(--ez-warn);
+}
+
+.flag-item.err {
+  border-color: var(--ez-err);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.confirm-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ez-muted);
+}
+
+input,
+select,
+button {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ez-fg);
+  background: var(--ez-bg);
+  border: 1px solid var(--ez-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+input[type="number"] {
+  width: 78px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--ez-accent);
+}
+
+button.ok {
+  border-color: var(--ez-ok);
+  color: var(--ez-ok);
+}
+
+button.warn {
+  border-color: var(--ez-warn);
+  color: var(--ez-warn);
+}
+
+button.danger {
+  border-color: var(--ez-err);
+  color: var(--ez-err);
+}
+
+.hidden {
+  display: none;
+}
