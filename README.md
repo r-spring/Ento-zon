@@ -6,4 +6,4 @@ A standalone Rattle engine for studying which model and effort level can reliabl
 
 User security and privacy come first. Flexibility and transparency are mandatory. Only synthetic examples belong here.
 
-**Licence:** free for any use that isn't commercial, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+**Licence:** free for any use that isn't commercial, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Commercial licences are available from the owner.

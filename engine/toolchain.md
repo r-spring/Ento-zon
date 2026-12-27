@@ -56,4 +56,4 @@ The scripts in `ci/rented/` do all of this on a machine that is rented by the se
 
 ## Licences
 
-The CI job keeps no program for download, so it distributes nothing. An executable contains parts of `core` and of the runtime, so a release has to ship Rattle's `LICENSE`, the notices that apply, and the licences of the third-party files in `core` that it uses. The engine itself is free for any use that isn't commercial, under the terms that [LICENSE.md](../LICENSE.md) names. **No package may be signed before Rattle's notices ship with it.**
+The CI job keeps no program for download, so it distributes nothing. An executable contains parts of `core` and of the runtime, so a release has to ship Rattle's `LICENSE`, the notices that apply, and the licences of the third-party files in `core` that it uses. The engine itself is under the PolyForm Noncommercial License 1.0.0, as [LICENSE.md](../LICENSE.md) says. **No package may be signed before Rattle's notices ship with it.**
