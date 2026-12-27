@@ -8,13 +8,13 @@ Rattle is pinned at [anthropics/rattle@3237c149](https://github.com/anthropics/r
 |---|---|---|
 | What it needs | AnTT, Bash and the GNU tools | A bootstrap from source |
 | Documented cost | AnTT builds in about 15 minutes with 9 GiB. A program on `core` alone takes "a few minutes". | 4 to 6 hours on 12 cores with 32 GiB |
-| Measured on a rented machine with 32 threads | AnTT 4 minutes, the engine 8 minutes with 12 jobs of up to 3.9 GB | Not finished yet |
+| Measured on a rented machine with 32 threads | AnTT 4 minutes, the engine 8 minutes with 12 jobs of up to 3.9 GB | About 3 hours 25 minutes to its second stage, the first that is whole, while other jobs shared the machine. Then the engine took 10 seconds without proofs. With them it took 13 minutes, after 7 for the contracts of Rattle's library, which are kept. |
 | Fits a free GitHub runner (4 cores, 16 GB, 6 hours) | It should: three jobs fit in memory, and would take about 35 minutes. Not tried. | No |
 | Checks borrows and types as the language defines them | No | Yes |
-| Proves contracts and memory safety of our code | **No** | Yes, with proofs that we would write |
+| Proves contracts and memory safety of our code | **No** | Memory safety: yes, and it needed no proof of ours. Contracts: yes, with proofs that we would write. |
 | Proves that the machine code matches the compiled form (MIR) | Yes, if that form never faults | Yes |
 
-Stage 0 is the only route that a free runner can take today. So the engine is **unproved**: its safety rests on the run-time checks in `src/`, on review and on tests. A proof needs a machine with 32 GiB, or a compiler that someone else built and that we decide to trust.
+Stage 0 is the only route that a free runner can take today, and what it builds is **unproved**: its safety rests on the run-time checks in `src/`, on review and on tests. `ci/prove.sh` makes the proved build. It needs a machine with 32 GiB, and Rattle's own compiler.
 
 `std` is left out on purpose. Resolving its names takes 17 GB. The engine uses `core` and a crate of its own that declares `read` and `write`. That crate is named `os`, because Rattle lets only `core`, `alloc`, `os` and `std` declare a system call and goes by the name alone. Rattle's own test samples do the same with a small crate named `std`. The full compiler would also need `--library-crates core,os`.
 
@@ -47,7 +47,7 @@ The scripts in `ci/rented/` do all of this on a machine that is rented by the se
 ## What has to be trusted
 
 1. **The front end.** Stage 0's translation from source to MIR is a best effort, and its own documentation lists known faults. It checks no borrows, no contracts and no missing match arms.
-2. **Our source.** Nothing proves that it can't fault. An index out of bounds or an overflow in an unproved build is undefined, so `src/bytes.rt` checks every read by index, sums go through `src/accounting.rt`, and all `unsafe` code is in `os/lib.rt`.
+2. **Our source, in an unproved build.** There an index out of bounds or an overflow is undefined, so `src/bytes.rt` checks every read by index, sums go through `src/accounting.rt`, and all `unsafe` code is in `os/lib.rt`.
 3. **The backend's theorem** and the models of x86 and Linux that it is about. AnTT checks its proof in every build.
 4. **AnTT**, with its kernel, elaborator and cache, and the Rust toolchain that builds it. AnTT documents open holes.
 5. **The host.** Pipes, consent, isolation and package identity belong to lane 01. The engine assumes none of them.

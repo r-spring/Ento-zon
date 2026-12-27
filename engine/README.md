@@ -2,7 +2,7 @@
 
 A command, written in [Rattle](https://github.com/anthropics/rattle), that reads sanitized events from standard input and prints one line of JSON about them. It opens no file or connection, starts no process, calls no provider, and keeps nothing after it ends.
 
-**Status: it builds on x86-64 Linux and passes its tests on synthetic input.** It is the first milestone, its own code is unproved, and it isn't connected to Entomatica. [transcript.md](transcript.md) shows it running, [toolchain.md](toolchain.md) says how it is built and what has to be trusted, and [integration.md](integration.md) has the open contract questions.
+**Status: it builds on x86-64 Linux, passes its tests on synthetic input, and Rattle's own compiler has proved it memory safe.** That its totals are right is tested and not proved. It is the first milestone, and it isn't connected to Entomatica. [transcript.md](transcript.md) shows it running, [toolchain.md](toolchain.md) says how it is built and what has to be trusted, and [integration.md](integration.md) has the open contract questions.
 
 ## Commands
 
@@ -56,9 +56,11 @@ Specification 02 describes a correction as taking the old contribution out and p
 
 | Claim | Status |
 |---|---|
-| The engine's source is memory safe, never overflows and meets a contract | **Not proved.** It needs Rattle's own compiler, which a free runner can't build. `ci/prove.sh` asks that compiler for the first part, and hasn't run yet. |
+| The engine has no undefined behavior, for any input | **Proved on 2026-12-27** by Rattle's own compiler with `ci/prove.sh`, given [what Rattle trusts](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md). It is about a build of `src/` in Rattle's Rust dialect, with `proof/host.rs` in place of `os/lib.rt`. |
+| The engine never stops on an overflow or a bad index, and its totals are right | **Not proved.** In the proved build such a fault would stop the program and not corrupt it. The source has no contracts yet. |
+| The program that `ci/build.sh engine` makes is memory safe | **Not proved.** Stage 0 checks no proof about the source, and this build has the unsafe code of `os/lib.rt`. |
 | A redelivered event changes nothing, and a checked sum is never above its bound | Proved by AnTT about a small model in `model/`: 11 declarations, with no axiom or hole. Nothing links that model to the source. |
 | The machine code matches the compiled form that stage 0 made | AnTT checks this in each build, for a program that never faults. |
-| It behaves as described on synthetic input | Tested: `tests/run.sh` has 64 cases, and all pass. |
+| It behaves as described on synthetic input | Tested: `tests/run.sh` has 64 cases, and all pass with stage 0's build, the full compiler's and the proved one. `tests/fuzz.py` compared stage 0's build with a second implementation of the rules on 145,161 random inputs in its last full round, and none differed. |
 
 `tests/run.sh PROGRAM` needs Bash, `jq` and an x86-64 Linux build of the engine.
