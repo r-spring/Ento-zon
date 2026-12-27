@@ -54,6 +54,8 @@ load("//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "ento_zon",
+    # Its constants hold an `Option`, whose layout is known only in `core`.
+    const_eval = True,
     deps = [
         "//ento/host",
         "//library/std",
