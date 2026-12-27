@@ -207,7 +207,7 @@ command() {
   [ "$status" = "$wanted" ] || fail "ento-zon $*: it returned $status, not $wanted"
 }
 command 0 version --json
-jq -e '.features == {validate: true, summarize: true, replay: false, addon: false} and .build == "stage0-unproved"' \
+jq -e '.features == {validate: true, summarize: true, replay: false, addon: false} and .build == $build' --arg build "${BUILD:-stage0-unproved}" \
   "$scratch/out" > /dev/null || fail "version: the features are wrong"
 command 2
 command 2 validate
