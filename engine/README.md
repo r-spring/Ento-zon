@@ -2,7 +2,7 @@
 
 A command, written in [Rattle](https://github.com/anthropics/rattle), that reads sanitized events and prints one line of JSON about them, or answers Entomatica's host as an add-on. It opens no file but the one that `replay` is given, opens no connection, starts no process, calls no provider, and keeps nothing after it ends.
 
-**Status: it builds on x86-64 Linux, passes its tests on synthetic input, and Rattle's own compiler has proved it memory safe.** That its totals are right is tested and not proved. **It can't run as an Entomatica add-on yet:** Entomatica's Linux sandbox refuses one system call that every Rattle program needs, as [integration.md](integration.md) explains. With that call allowed, Entomatica's own host ran it in its sandbox. [transcript.md](transcript.md) shows it running, [toolchain.md](toolchain.md) says how it is built and what has to be trusted, and [integration.md](integration.md) has the open contract questions.
+**Status: it builds on x86-64 Linux, passes its tests on synthetic input, and Rattle's own compiler has proved it memory safe.** That its totals are right is tested and not proved. As an add-on it needs a version of Entomatica whose Linux sandbox allows `rt_sigprocmask`, as [integration.md](integration.md) explains. Entomatica's own host ran it in such a sandbox. [transcript.md](transcript.md) shows it running, [toolchain.md](toolchain.md) says how it is built and what has to be trusted, and [integration.md](integration.md) has the open contract questions.
 
 ## Commands
 

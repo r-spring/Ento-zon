@@ -28,7 +28,7 @@ Both of its builds set the table space to 16 MiB. The default reserves 256 MiB o
 | AnTT, the proof checker that stage 0 runs in | the same commit, `cargo build --locked` | Apache-2.0, and its crates' own licences |
 | Rust, to build AnTT | `nightly-2026-08-15`, from AnTT's `rust-toolchain.toml` | MIT or Apache-2.0 |
 | Runner | `ubuntu-24.04`, with `gawk`, `jq` and `time` from its packages | |
-| Actions | `checkout`, `cache` and `upload-artifact`, each by commit | MIT |
+| Actions | `checkout` and `cache`, each by commit | MIT |
 
 `ci/rattle-paths` lists the folders that are fetched, about 129 MB of the repository's 650. The runner image and its packages aren't pinned to a digest, so a build is repeatable in its inputs and not yet proved identical in its bytes.
 
@@ -42,7 +42,7 @@ engine/ci/build.sh model     # checks the proofs in engine/model
 engine/ci/build.sh engine    # compiles the engine and runs its tests
 ```
 
-`ci/engine.yml` runs these as three jobs, with read-only permission and no secrets. The last two run side by side. With Rattle's own compiler, `ci/build.sh full` builds the same source and `ci/prove.sh` tries to prove it safe.
+`.github/workflows/engine.yml` runs these as three jobs, with read-only permission and no secrets. The last two run side by side. With Rattle's own compiler, `ci/build.sh full` builds the same source and `ci/prove.sh` tries to prove it safe.
 
 The scripts in `ci/rented/` do all of this on a machine that is rented by the second. It takes its jobs from a storage bucket, accepts no connection, deletes itself when they end, and is deleted by Google's own timer if that fails.
 
@@ -56,4 +56,4 @@ The scripts in `ci/rented/` do all of this on a machine that is rented by the se
 
 ## Licences
 
-Running the toolchain in CI distributes nothing. An executable contains parts of `core` and of the runtime, so a release has to ship Rattle's `LICENSE`, the notices that apply, and the licences of the third-party files in `core` that it uses. Whether the engine itself is GPL-3.0-only like Entomatica, or something else, is the integration owner's decision: this repository has no licence file yet. **No package may be signed before both are settled.**
+The CI job keeps no program for download, so it distributes nothing. An executable contains parts of `core` and of the runtime, so a release has to ship Rattle's `LICENSE`, the notices that apply, and the licences of the third-party files in `core` that it uses. The engine itself is free for any use that isn't commercial, under the terms that [LICENSE.md](../LICENSE.md) names. **No package may be signed before Rattle's notices ship with it.**

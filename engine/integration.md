@@ -2,21 +2,21 @@
 
 For the integration owner. The engine lane changes nothing outside `engine/`.
 
-## Requests
+## Settled requests
 
-1. **Wire one remote job.** Copy `engine/ci/engine.yml` to `.github/workflows/engine.yml`. It has read-only permission, no secrets, and pins each action by commit.
-2. **Choose a licence** for this repository. A release is blocked until there is one.
-3. **Decide whether Entomatica's sandbox may allow `rt_sigprocmask`.** Until it does, no Rattle program can run there as an add-on.
+1. The remote job is `.github/workflows/engine.yml`.
+2. The licence is PolyForm Noncommercial 1.0.0, in `LICENSE.md`.
+3. Entomatica's owner agreed to allow `rt_sigprocmask` in its sandbox. The change is on Entomatica's branch `entomatica/100`. A version without it can't run the engine as an add-on.
 
-## The system call that blocks hosting
+## The system call that blocked hosting
 
-Entomatica's `src/addons/linux.rs` allows an add-on `read`, `write`, `mmap`, `munmap`, `brk`, `clock_gettime`, `exit` and `exit_group`, and answers any other call with `EPERM`. Rattle's runtime calls `rt_sigprocmask` before `main`, and stops the program if the answer is `EPERM`. That is in the runtime, so nothing in `engine/` can change it.
+Before that change, Entomatica's `src/addons/linux.rs` allowed an add-on `read`, `write`, `mmap`, `munmap`, `brk`, `clock_gettime`, `exit` and `exit_group`, and answered any other call with `EPERM`. Rattle's runtime calls `rt_sigprocmask` before `main`, and stops the program if the answer is `EPERM`. That is in the runtime, so nothing in `engine/` can change it.
 
 `rt_sigprocmask` (number 14 on x86-64) changes which signals the calling thread holds back. It reaches no file, network or other process, and `SIGKILL` can't be held back, so the host can still end an add-on. The CPU limit still holds as well: Entomatica sets the hard limit to the same 30 seconds as the soft one, and Linux answers the hard one with `SIGKILL`.
 
 The runtime also calls `sysinfo`, `getrlimit` and `rt_sigaction`, and the full compiler's builds call `madvise`. The sandbox refuses these too, and the engine runs without them. Rattle's proof assumes that Linux answers the runtime's calls as usual, so the proof doesn't strictly cover a run in which they are refused.
 
-| Entomatica's own test, `r-spring/entomatica@3f5be6c` | Sandbox as it is | With `rt_sigprocmask` allowed |
+| Entomatica's own test, `r-spring/entomatica@3f5be6c` | Sandbox before the change | With `rt_sigprocmask` allowed |
 |---|---|---|
 | `session_with_counter`, plain pipes | passes | passes |
 | `isolated_counter`, the Linux sandbox | **fails** | passes |

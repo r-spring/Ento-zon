@@ -1,4 +1,4 @@
-# A proposal for .github/workflows/engine.yml. Only the integration owner adds it there.
+# Builds the engine with Rattle's stage 0, checks the model's proofs and runs the tests.
 #
 # It reads this repository and the pinned Rattle source, has no secrets, and publishes nothing.
 
@@ -68,8 +68,3 @@ jobs:
         run: |
           df -h /
           tail -n 40 /home/runner/rattle-stage0/work/{proof.log,errors,skipped,uncompiled,stubs} 2> /dev/null || true
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ento-zon-unproved
-          path: /home/runner/rattle-stage0/out/ento-zon
-          retention-days: 7

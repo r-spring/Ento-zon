@@ -5,3 +5,5 @@ A standalone Rattle engine for studying which model and effort level can reliabl
 **Design for review.** Start in [https://github.com/r-spring/Ento-zon/tree/main/specs](https://github.com/r-spring/Ento-zon/tree/main/specs) for six parallel assignments, individual specifications, exclusive ownership and synthetic fixtures. The Rattle engine is planned. Entomatica already has a local counter preview and owns the host protocol. The engine will also work independently without an editor, board or provider login.
 
 User security and privacy come first. Flexibility and transparency are mandatory. Only synthetic examples belong here.
+
+**Licence:** free for any use that isn't commercial, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
