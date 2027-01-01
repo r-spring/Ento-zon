@@ -25,7 +25,14 @@
   const verdictConfirm = document.getElementById("verdict-confirm");
   const verdictStatus = document.getElementById("verdict-status");
 
+  const boardSelect = document.getElementById("board-select");
+  const phaseLabel = document.getElementById("phase");
+  const recentList = document.getElementById("recent-list");
+  const recentEmpty = document.getElementById("recent-empty");
+  const auditCard = document.getElementById("audit-card");
+
   let boardId = "default";
+  let boardsKey = "";
 
   function clear(node) {
     while (node.firstChild) {
@@ -55,7 +62,7 @@
     if (typeof value !== "number" || !Number.isFinite(value)) {
       return "unknown";
     }
-    return String(value);
+    return value.toLocaleString();
   }
 
   function toneClass(status) {
@@ -65,7 +72,7 @@
     if (status === "hold" || status === "warn" || status === "partial") {
       return "warn";
     }
-    if (status === "halt" || status === "err" || status === "rejected") {
+    if (status === "halt" || status === "err" || status === "error" || status === "rejected") {
       return "err";
     }
     return "";
@@ -80,38 +87,42 @@
   }
 
   function renderHeader(msg) {
-    const validation = msg.validation || (msg.summary && msg.summary.validation) || null;
-    if (typeof msg.board_id === "string" && msg.board_id.length > 0) {
-      boardId = msg.board_id;
-    }
-    if (typeof msg.retention === "string" && msg.retention.length > 0) {
-      retentionLabel.textContent = "Retention: " + msg.retention;
-    }
-
-    if (!validation) {
-      statusDot.className = "dot";
-      coveragePill.className = "pill";
-      coveragePill.textContent = "Waiting for snapshot";
-      return;
-    }
-
-    const accepted = Number(validation.accepted || 0);
-    const frames = Number(validation.frames || 0);
-    const conflicts = Number(validation.conflicting || 0);
-    const rejected = Number(validation.rejected || 0);
-    const complete = Boolean(validation.coverage_complete);
-
-    let tone = "ok";
-    if (rejected > 0 || conflicts > 0) {
-      tone = "err";
-    } else if (!complete) {
-      tone = "warn";
-    }
-
+    retentionLabel.textContent = "Retention: " + (msg.retention || "unknown");
+    const head = msg.headline || {};
+    const tone = toneClass(head.tone);
     statusDot.className = "dot " + tone;
     coveragePill.className = "pill " + tone;
-    coveragePill.textContent =
-      accepted + "/" + frames + " accepted" + (conflicts > 0 ? " · " + conflicts + " conflict" : "");
+    coveragePill.textContent = String(head.text || "unknown").replace("Ento-zon · ", "");
+    coveragePill.title = head.tooltip || "";
+
+    boardId = msg.board_id || "default";
+    const boards = Array.isArray(msg.boards) ? msg.boards : [];
+    boardSelect.classList.toggle("hidden", boards.length < 2);
+    // Rebuilding an open list would close it, so only do that when the projects change.
+    const key = JSON.stringify(boards);
+    if (key !== boardsKey) {
+      boardsKey = key;
+      clear(boardSelect);
+      for (const board of boards) {
+        const option = el("option", "", board.name || board.id);
+        option.value = board.id;
+        boardSelect.appendChild(option);
+      }
+    }
+    boardSelect.value = boardId;
+  }
+
+  function renderRecent(phase, rows) {
+    phaseLabel.textContent = phase || "unknown";
+    clear(recentList);
+    const items = Array.isArray(rows) ? rows : [];
+    recentEmpty.classList.toggle("hidden", items.length > 0);
+    for (const row of items) {
+      const li = el("li");
+      li.appendChild(el("time", "", new Date(row.at * 1000).toLocaleTimeString()));
+      li.appendChild(el("span", "", row.what));
+      recentList.appendChild(li);
+    }
   }
 
   function renderCoverage(rows) {
@@ -142,7 +153,7 @@
   function renderSensitivity(bounds) {
     clear(sensitivityPanel);
     if (!Array.isArray(bounds) || bounds.length === 0) {
-      sensitivityPanel.appendChild(el("p", "empty", "No outcome bounds reported yet."));
+      sensitivityPanel.appendChild(el("p", "empty", "No tasks yet."));
       return;
     }
 
@@ -193,13 +204,14 @@
     for (const row of rows) {
       const tr = document.createElement("tr");
       tr.appendChild(el("td", "", row.cohort || "unknown"));
-      tr.appendChild(el("td", "", row.difficulty || "unknown"));
       tr.appendChild(el("td", "num", fmtNum(row.sample_count)));
+      tr.appendChild(el("td", "num", fmtNum(row.graded)));
+      tr.appendChild(el("td", "num", fmtNum(row.accepted)));
       tr.appendChild(el("td", "num", fmtNum(row.fresh_tokens)));
-      tr.appendChild(el("td", "num", row.cost_per_accepted_goal !== undefined && row.cost_per_accepted_goal !== null ? String(row.cost_per_accepted_goal) : "unknown"));
+      tr.appendChild(el("td", "num", fmtNum(row.cost_per_accepted_goal)));
       const statusCell = document.createElement("td");
       const status = row.eligibility || "hold";
-      statusCell.appendChild(el("span", "pill " + toneClass(status), status));
+      statusCell.appendChild(el("span", "pill " + toneClass(status), status === "ok" ? "yes" : "not yet"));
       tr.appendChild(statusCell);
       cohortBody.appendChild(tr);
     }
@@ -207,6 +219,7 @@
 
   function renderAudit(rows) {
     clear(auditBody);
+    auditCard.classList.toggle("hidden", !Array.isArray(rows) || rows.length === 0);
     if (!Array.isArray(rows) || rows.length === 0) {
       auditEmpty.classList.remove("hidden");
       return;
@@ -228,24 +241,32 @@
     if (!msg || typeof msg !== "object") {
       return;
     }
+    if (msg.type === "started") {
+      emit("refresh", { board_id: boardId });
+      return;
+    }
+    if (msg.type === "purged") {
+      verdictStatus.textContent =
+        "Ento-zon's saved copy is deleted. Entomatica keeps its own records: delete those with entomatica measure delete.";
+      return;
+    }
     renderHeader(msg);
+    renderRecent(msg.phase, msg.recent);
     renderCoverage(msg.coverage_matrix);
     renderSensitivity(msg.sensitivity_bounds);
     renderDrift(msg.drift_flags);
     renderCohorts(msg.cohort_economics);
     renderAudit(msg.audit_log);
-
-    if (msg.type === "purged") {
-      verdictStatus.textContent = "Stored data purged.";
-    }
   }
 
   btnRefresh.addEventListener("click", () => {
     btnPurgeConfirm.classList.add("hidden");
-    if (!emit("refresh", {})) {
+    if (!emit("refresh", { board_id: boardId })) {
       verdictStatus.textContent = "Entomatica host bridge is unavailable in standalone preview.";
     }
   });
+
+  boardSelect.addEventListener("change", () => emit("refresh", { board_id: boardSelect.value }));
 
   btnPurge.addEventListener("click", () => {
     btnPurgeConfirm.classList.remove("hidden");

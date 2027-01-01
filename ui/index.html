@@ -18,6 +18,7 @@
         <span class="pill" id="coverage-pill">Waiting for snapshot</span>
       </div>
       <div class="actions">
+        <select id="board-select" class="hidden" aria-label="Project"></select>
         <span class="meta" id="retention-label">Retention: volatile</span>
         <button type="button" id="btn-refresh">Refresh</button>
         <button type="button" id="btn-purge" class="danger">Purge data</button>
@@ -27,7 +28,13 @@
 
     <main class="grid">
       <section class="card span-2">
-        <h2>Coverage Matrix</h2>
+        <h2>Now: <span id="phase">waiting</span></h2>
+        <ol id="recent-list" class="recent"></ol>
+        <p class="empty" id="recent-empty">New records appear here as they arrive.</p>
+      </section>
+
+      <section class="card span-2">
+        <h2>Coverage</h2>
         <div class="table-wrap">
           <table id="coverage-table">
             <thead>
@@ -35,50 +42,51 @@
                 <th>Provider</th>
                 <th>Model</th>
                 <th>Effort</th>
-                <th class="num">Calls</th>
-                <th class="num">Metered</th>
-                <th class="num">Served</th>
-                <th class="num">Verdicts</th>
+                <th class="num">Readings</th>
+                <th class="num">Token counts</th>
+                <th class="num">Model confirmed</th>
+                <th class="num">Tasks graded</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody id="coverage-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="coverage-empty">No telemetry frames received yet.</p>
+        <p class="empty" id="coverage-empty">No records yet. They come from Entomatica's measurement: Settings, then Measurement.</p>
       </section>
 
       <section class="card">
-        <h2>Sensitivity Bounds</h2>
+        <h2>Acceptance Range</h2>
         <div id="sensitivity-panel" class="stack">
-          <p class="empty">No outcome bounds reported yet.</p>
+          <p class="empty">No tasks yet.</p>
         </div>
       </section>
 
       <section class="card">
-        <h2>Drift Flags</h2>
+        <h2>Warnings</h2>
         <ul id="drift-list" class="flag-list"></ul>
-        <p class="empty" id="drift-empty">No drift alerts.</p>
+        <p class="empty" id="drift-empty">No warnings.</p>
       </section>
 
       <section class="card span-2">
-        <h2>Cohort Economics</h2>
+        <h2>Results and Cost</h2>
         <div class="table-wrap">
           <table id="cohort-table">
             <thead>
               <tr>
-                <th>Cohort</th>
-                <th>Difficulty</th>
-                <th class="num">Samples</th>
+                <th>Configuration</th>
+                <th class="num">Tasks</th>
+                <th class="num">Graded</th>
+                <th class="num">Accepted</th>
                 <th class="num">Fresh Tokens</th>
-                <th class="num">Cost / Accepted Goal</th>
-                <th>Eligibility</th>
+                <th class="num">Fresh / Accepted Task</th>
+                <th>Enough Data</th>
               </tr>
             </thead>
             <tbody id="cohort-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="cohort-empty">No cohort economics available yet.</p>
+        <p class="empty" id="cohort-empty">No results yet.</p>
       </section>
 
       <section class="card span-2">
@@ -116,7 +124,7 @@
         <p class="meta" id="verdict-status" role="status" aria-live="polite"></p>
       </section>
 
-      <section class="card span-2">
+      <section class="card span-2 hidden" id="audit-card">
         <h2>Advice Overrides vs Outcomes</h2>
         <div class="table-wrap">
           <table id="audit-table">

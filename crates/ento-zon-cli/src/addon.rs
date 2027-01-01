@@ -1,8 +1,9 @@
 //! Entomatica Add-on Bus v2 client loop (named pipe / Unix socket or `--stdio`).
 
+use crate::dashboard;
 use crate::io_util::{self, MAX_JSON_FILE_BYTES};
 use ento_zon_core::bus::BusSession;
-use ento_zon_core::{CoreError, Ledger, PROTOCOL, codec};
+use ento_zon_core::{CoreError, Ledger, PROTOCOL, Report, codec};
 use ento_zon_plan::compile_plan_json;
 use ento_zon_select::{classify_json, recommend_json};
 use ento_zon_store::{Retention, Store};
@@ -11,7 +12,8 @@ use ento_zon_validate::evaluate_eligibility_json;
 use interprocess::local_socket::GenericFilePath;
 use interprocess::local_socket::{GenericNamespaced, Stream, prelude::*};
 use serde_json::{Value, json};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::collections::VecDeque;
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,6 +22,8 @@ const DEFAULT_ADDON_ID: &str = "ento.zon";
 const ADDON_MODE: &str = "hybrid";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRUNE_INTERVAL_SECS: u64 = 86_400;
+const MAX_RECENT: usize = 20;
+const PANEL: &str = "dashboard";
 const TELEMETRY_TOPICS: [&str; 5] = [
     "telemetry.lifecycle",
     "telemetry.shape",
@@ -54,7 +58,26 @@ pub struct AddonOptions {
     pub retention: Option<Retention>,
 }
 
+#[derive(Clone)]
+enum SyncStep {
+    Snapshot(String, &'static str),
+    Subscribe(String),
+}
+
 struct Runtime {
+    boards: Vec<String>,
+    /// Names for the dashboard's picker. They are never stored.
+    board_names: Vec<Value>,
+    phase: &'static str,
+    recent: VecDeque<Value>,
+    is_panel_open: bool,
+    panel_board: Option<String>,
+    shown_pill: Value,
+    needs_publish: bool,
+    sync: VecDeque<SyncStep>,
+    sync_id: Option<String>,
+    sync_cut: Option<String>,
+    needs_reload: bool,
     session: BusSession,
     ledger: Ledger,
     store: Store,
@@ -69,6 +92,35 @@ impl Runtime {
     fn next_req_id(&mut self) -> String {
         self.next_id = self.next_id.saturating_add(1);
         format!("ez-{}", self.next_id)
+    }
+
+    fn warnings(&self, report: &Report) -> Vec<Value> {
+        dashboard::warnings(report, &self.ledger.validate_report(), self.last_error.as_deref())
+    }
+
+    fn granted_topics(&self) -> Vec<&'static str> {
+        TELEMETRY_TOPICS
+            .iter()
+            .copied()
+            .filter(|cap| self.session.has_grant(cap))
+            .collect()
+    }
+
+    fn queue_scope(&mut self, scope: &str) {
+        if self.granted_topics().is_empty() {
+            return;
+        }
+        self.queue_history(scope);
+        self.sync.push_back(SyncStep::Subscribe(scope.to_owned()));
+    }
+
+    fn queue_history(&mut self, scope: &str) {
+        let topics = self.granted_topics();
+        for board in self.boards.iter().filter(|b| scope == "*" || *b == scope) {
+            for topic in &topics {
+                self.sync.push_back(SyncStep::Snapshot(board.clone(), topic));
+            }
+        }
     }
 
     fn maybe_prune(&mut self) {
@@ -141,7 +193,7 @@ fn run_transport(
     token: &str,
     store_dir: Option<PathBuf>,
     retention: Option<Retention>,
-    reader: &mut impl BufRead,
+    reader: &mut BufReader<impl Read>,
     writer: &mut impl Write,
 ) -> Result<(), CoreError> {
     let mut session = BusSession::new(addon_id, env!("CARGO_PKG_VERSION"), ADDON_MODE, token);
@@ -155,7 +207,7 @@ fn run_transport(
     let ack = session.on_hello_reply(&reply)?;
 
     let mut runtime = init_runtime(session, store_dir, retention, &ack)?;
-    subscribe_granted(&mut runtime, &ack.boards, writer)?;
+    start_sync(&mut runtime, writer)?;
     event_loop(&mut runtime, reader, writer)
 }
 
@@ -165,7 +217,7 @@ fn run_handshake_and_loop(
     store_dir: Option<PathBuf>,
     retention: Option<Retention>,
     raw_stream: &Stream,
-    reader: &mut impl BufRead,
+    reader: &mut BufReader<impl Read>,
     writer: &mut impl Write,
 ) -> Result<(), CoreError> {
     let mut session = BusSession::new(addon_id, env!("CARGO_PKG_VERSION"), ADDON_MODE, token);
@@ -182,7 +234,7 @@ fn run_handshake_and_loop(
     let _ = raw_stream.set_send_timeout(None);
 
     let mut runtime = init_runtime(session, store_dir, retention, &ack)?;
-    subscribe_granted(&mut runtime, &ack.boards, writer)?;
+    start_sync(&mut runtime, writer)?;
     event_loop(&mut runtime, reader, writer)
 }
 
@@ -204,7 +256,32 @@ fn init_runtime(
     let now = now_unix_secs();
     let last_error = store.prune_expired(now).err().map(|e| e.to_string());
 
+    let boards = ack
+        .boards
+        .iter()
+        .filter_map(|b| b.get("board_id").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect();
+
+    let board_names = ack
+        .boards
+        .iter()
+        .map(|b| json!({ "id": b["board_id"], "name": b["name"] }))
+        .collect();
+
     Ok(Runtime {
+        boards,
+        board_names,
+        phase: "live",
+        recent: VecDeque::new(),
+        is_panel_open: false,
+        panel_board: None,
+        shown_pill: Value::Null,
+        needs_publish: true,
+        sync: VecDeque::new(),
+        sync_id: None,
+        sync_cut: None,
+        needs_reload: false,
         session,
         ledger: Ledger::new(),
         store,
@@ -216,47 +293,127 @@ fn init_runtime(
     })
 }
 
-fn subscribe_granted(
+/// Queues the history of every granted board, each followed by its live subscription.
+fn start_sync(runtime: &mut Runtime, writer: &mut impl Write) -> Result<(), CoreError> {
+    runtime.sync.clear();
+    runtime.sync_cut = None;
+    runtime.needs_reload = false;
+    runtime.phase = "loading history";
+    if runtime.session.has_grant("board.multi") {
+        runtime.queue_scope("*");
+    } else {
+        for board in runtime.boards.clone() {
+            runtime.queue_scope(&board);
+        }
+    }
+    sync_step(runtime, None, writer)
+}
+
+/// Sends the request at the head of the queue. One is in flight at a time.
+fn sync_step(
     runtime: &mut Runtime,
-    boards: &[Value],
+    page: Option<&str>,
     writer: &mut impl Write,
 ) -> Result<(), CoreError> {
-    let topics: Vec<&str> = TELEMETRY_TOPICS
-        .iter()
-        .copied()
-        .filter(|cap| runtime.session.has_grant(cap))
-        .collect();
-    if topics.is_empty() {
+    if runtime.sync.is_empty() && std::mem::take(&mut runtime.needs_reload) {
+        runtime.ledger.reset();
+        runtime.phase = "catching up";
+        runtime.queue_history("*");
+    }
+    let Some(step) = runtime.sync.front().cloned() else {
+        runtime.sync_id = None;
+        runtime.phase = "live";
         return Ok(());
+    };
+    let req_id = runtime.next_req_id();
+    let req = match &step {
+        SyncStep::Snapshot(board, topic) => {
+            runtime.session.snapshot_request(&req_id, board, topic, page)?
+        }
+        SyncStep::Subscribe(scope) => {
+            let topics = runtime.granted_topics();
+            let cut = runtime.sync_cut.take();
+            runtime
+                .session
+                .subscribe_request(&req_id, scope, &topics, cut.as_deref())?
+        }
+    };
+    runtime.sync_id = Some(req_id);
+    io_util::write_frame(writer, &req)
+}
+
+fn handle_sync_reply(
+    runtime: &mut Runtime,
+    msg: &Value,
+    writer: &mut impl Write,
+) -> Result<(), CoreError> {
+    let Some(step) = runtime.sync.front().cloned() else {
+        return Ok(());
+    };
+    let result = msg.get("result").unwrap_or(&Value::Null);
+    let error = msg.get("error").filter(|e| !e.is_null());
+    let mut next_page = None;
+
+    if let Some(err) = error {
+        let expired = err.get("code").and_then(Value::as_str) == Some("cursor_expired");
+        if let (SyncStep::Subscribe(scope), true) = (&step, expired) {
+            runtime.queue_scope(scope);
+        } else {
+            runtime.last_error = Some(err.to_string());
+            runtime.ledger.ingest_line(br#"{"method":"gap"}"#);
+        }
+    } else if let SyncStep::Snapshot(board, topic) = &step {
+        if runtime.sync_cut.is_none() {
+            runtime.sync_cut = result
+                .get("cut_cursor")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
+        let records = result.get("records").and_then(Value::as_array);
+        for record in records.into_iter().flatten() {
+            let frame = json!({
+                "method": "event",
+                "params": {
+                    "board_id": board,
+                    "topic": topic,
+                    "op": "upsert",
+                    "grant_epoch": runtime.session.grant_epoch(),
+                    "record": record,
+                }
+            });
+            runtime.ledger.ingest_line(frame.to_string().as_bytes());
+        }
+        next_page = result.get("next").and_then(Value::as_str);
     }
 
-    if runtime.session.has_grant("board.multi") {
-        let req_id = runtime.next_req_id();
-        let req = runtime
-            .session
-            .subscribe_request(&req_id, "*", &topics, None)?;
-        return io_util::write_frame(writer, &req);
+    runtime.needs_publish = true;
+    if next_page.is_none() {
+        runtime.sync.pop_front();
     }
-
-    for board in boards {
-        let Some(board_id) = board.get("board_id").and_then(Value::as_str) else {
-            continue;
-        };
-        let req_id = runtime.next_req_id();
-        let req = runtime
-            .session
-            .subscribe_request(&req_id, board_id, &topics, None)?;
-        io_util::write_frame(writer, &req)?;
-    }
-    Ok(())
+    sync_step(runtime, next_page, writer)
 }
 
 fn event_loop(
     runtime: &mut Runtime,
-    reader: &mut impl BufRead,
+    reader: &mut BufReader<impl Read>,
     writer: &mut impl Write,
 ) -> Result<(), CoreError> {
-    while let Some(raw_frame) = io_util::read_frame_bounded(reader)? {
+    // A panel that was open before this process started asks for its board again.
+    if runtime.session.has_grant("ui.panel") {
+        let out_id = runtime.next_req_id();
+        let req = runtime
+            .session
+            .ui_panel_post_request(&out_id, PANEL, json!({ "type": "started" }))?;
+        io_util::write_frame(writer, &req)?;
+    }
+    loop {
+        // Nothing more is waiting, so a burst of records is shown once.
+        if runtime.needs_publish && reader.buffer().is_empty() {
+            publish(runtime, writer)?;
+        }
+        let Some(raw_frame) = io_util::read_frame_bounded(reader)? else {
+            break;
+        };
         runtime.maybe_prune();
 
         let msg = match codec::decode_frame_no_dups(&raw_frame) {
@@ -269,6 +426,11 @@ fn event_loop(
         };
 
         let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            let reply_id = msg.get("id").and_then(Value::as_str);
+            if reply_id.is_some() && reply_id == runtime.sync_id.as_deref() {
+                handle_sync_reply(runtime, &msg, writer)?;
+                continue;
+            }
             if let Some(err_obj) = msg.get("error") {
                 runtime.last_error = Some(err_obj.to_string());
             }
@@ -303,13 +465,17 @@ fn event_loop(
             }
             "grants.changed" => {
                 runtime.session.on_grants_changed(params);
-                if !runtime.session.is_active() {
-                    runtime.ledger.reset();
-                }
+                runtime.ledger.reset();
                 if params.get("reason").and_then(Value::as_str) == Some("revoked") {
                     runtime.session.mark_revoked();
                     break;
                 }
+                runtime.needs_publish = true;
+                start_sync(runtime, writer)?;
+            }
+            "gap" => {
+                // Live events were lost. The host still has them, so load the history again.
+                reload(runtime, writer)?;
             }
             "event" => {
                 handle_event(runtime, &raw_frame, params, writer)?;
@@ -334,6 +500,64 @@ fn event_loop(
     Ok(())
 }
 
+fn reload(runtime: &mut Runtime, writer: &mut impl Write) -> Result<(), CoreError> {
+    runtime.needs_reload = true;
+    runtime.needs_publish = true;
+    if runtime.sync_id.is_none() {
+        sync_step(runtime, None, writer)?;
+    }
+    Ok(())
+}
+
+fn publish(runtime: &mut Runtime, writer: &mut impl Write) -> Result<(), CoreError> {
+    runtime.needs_publish = false;
+    if runtime.session.has_grant("ui.slots") {
+        let report = runtime.ledger.report(None);
+        let warnings = runtime.warnings(&report);
+        let pill = dashboard::pill(&report, runtime.phase, &warnings);
+        if pill != runtime.shown_pill {
+            let out_id = runtime.next_req_id();
+            let req = runtime
+                .session
+                .ui_slot_update_request(&out_id, "status-pill", pill.clone())?;
+            io_util::write_frame(writer, &req)?;
+            runtime.shown_pill = pill;
+        }
+    }
+    if runtime.is_panel_open {
+        post_dashboard(runtime, writer)?;
+    }
+    Ok(())
+}
+
+fn post_dashboard(runtime: &mut Runtime, writer: &mut impl Write) -> Result<(), CoreError> {
+    if !runtime.session.has_grant("ui.panel") {
+        return Ok(());
+    }
+    let board = runtime.panel_board.clone().or_else(|| runtime.boards.first().cloned());
+    let report = runtime.ledger.report(board.as_deref());
+    let warnings = runtime.warnings(&report);
+    let recent: Vec<&Value> = runtime
+        .recent
+        .iter()
+        .filter(|r| r["board_id"].as_str() == board.as_deref())
+        .collect();
+    let mut msg = dashboard::tables(&report);
+    msg["type"] = json!("snapshot");
+    msg["board_id"] = json!(board);
+    msg["boards"] = json!(runtime.board_names);
+    msg["phase"] = json!(runtime.phase);
+    msg["headline"] = dashboard::pill(&report, runtime.phase, &warnings);
+    msg["drift_flags"] = json!(warnings);
+    msg["recent"] = json!(recent);
+    msg["retention"] = json!(runtime.store.retention().as_str());
+    msg["summary"] = json!(runtime.ledger.summarize());
+    msg["validation"] = json!(runtime.ledger.validate_report());
+    let out_id = runtime.next_req_id();
+    let req = runtime.session.ui_panel_post_request(&out_id, PANEL, msg)?;
+    io_util::write_frame(writer, &req)
+}
+
 fn handle_event(
     runtime: &mut Runtime,
     raw_frame: &[u8],
@@ -344,16 +568,25 @@ fn handle_event(
         runtime.dropped = runtime.dropped.saturating_add(1);
         return Ok(());
     }
+    let known = runtime.ledger.accepted();
     runtime.ledger.ingest_line(raw_frame);
+    let is_new = runtime.ledger.accepted() > known;
     let board_id = params
         .get("board_id")
         .and_then(Value::as_str)
         .unwrap_or("default");
-    if let Err(err) = runtime.store.append_event(board_id, params) {
-        runtime.dropped = runtime.dropped.saturating_add(1);
-        runtime.last_error = Some(err.to_string());
-    } else {
-        runtime.accepted = runtime.accepted.saturating_add(1);
+    runtime.needs_publish = true;
+    if is_new {
+        let topic = params.get("topic").and_then(Value::as_str).unwrap_or("");
+        let what = dashboard::describe(topic, params.get("record").unwrap_or(&Value::Null));
+        runtime.recent.push_front(json!({ "at": now_unix_secs(), "board_id": board_id, "what": what }));
+        runtime.recent.truncate(MAX_RECENT);
+        if let Err(err) = runtime.store.append_event(board_id, params) {
+            runtime.dropped = runtime.dropped.saturating_add(1);
+            runtime.last_error = Some(err.to_string());
+        } else {
+            runtime.accepted = runtime.accepted.saturating_add(1);
+        }
     }
 
     if let (Some(stream), Some(seq)) = (
@@ -539,25 +772,16 @@ fn handle_ui_event(
     let payload = params.get("payload").unwrap_or(&Value::Null);
 
     match event {
-        "refresh" => {
-            if runtime.session.is_active() && runtime.session.has_grant("ui.panel") {
-                let summary = runtime.ledger.summarize();
-                let validation = runtime.ledger.validate_report();
-                let out_id = runtime.next_req_id();
-                let msg = json!({
-                    "type": "snapshot",
-                    "summary": summary,
-                    "validation": validation,
-                    "retention": runtime.store.retention().as_str(),
-                });
-                if let Ok(req) = runtime
-                    .session
-                    .ui_panel_post_request(&out_id, "dashboard", msg)
-                {
-                    io_util::write_frame(writer, &req)?;
-                }
+        "refresh" | "panel_opened" => {
+            runtime.is_panel_open = true;
+            if let Some(board) = payload.get("board_id").and_then(Value::as_str)
+                && runtime.boards.iter().any(|b| b == board)
+            {
+                runtime.panel_board = Some(board.to_owned());
             }
+            post_dashboard(runtime, writer)?;
         }
+        "panel_closed" => runtime.is_panel_open = false,
         "verdict" => {
             let confirmed = payload
                 .get("user_confirmed")
@@ -586,23 +810,15 @@ fn handle_ui_event(
         "purge" => {
             if let Err(err) = runtime.store.purge() {
                 runtime.last_error = Some(err.to_string());
-            } else {
-                runtime.ledger.reset();
-            }
-            if runtime.session.is_active() && runtime.session.has_grant("ui.panel") {
+            } else if runtime.session.has_grant("ui.panel") {
                 let out_id = runtime.next_req_id();
-                let msg = json!({
-                    "type": "purged",
-                    "summary": runtime.ledger.summarize(),
-                    "validation": runtime.ledger.validate_report(),
-                });
-                if let Ok(req) = runtime
+                let req = runtime
                     .session
-                    .ui_panel_post_request(&out_id, "dashboard", msg)
-                {
-                    io_util::write_frame(writer, &req)?;
-                }
+                    .ui_panel_post_request(&out_id, PANEL, json!({ "type": "purged" }))?;
+                io_util::write_frame(writer, &req)?;
             }
+            runtime.recent.clear();
+            reload(runtime, writer)?;
         }
         _ => {}
     }
@@ -686,4 +902,73 @@ fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_loads_once_and_again_after_a_loss() -> Result<(), Box<dyn std::error::Error>> {
+        let outcome = |revision: u64, verdict: &str| {
+            json!({ "task_id": "t1", "event_id": "e1", "revision": revision,
+                "record": { "verdict": verdict, "check_pass_count": 2 } })
+        };
+        let host = [
+            json!({ "id": "h1", "result": { "protocol": 2, "grant_epoch": 1, "boards": [{ "board_id": "b1", "name": "demo" }],
+                "effective_grants": ["telemetry.outcome", "ui.panel", "ui.slots"] } }),
+            json!({ "id": "ez-1", "result": { "records": [outcome(1, "partial")], "next": "p2", "cut_cursor": "e1:cut:0" } }),
+            json!({ "id": "ez-3", "result": { "records": [outcome(2, "pass")], "next": null, "cut_cursor": "e1:cut:0" } }),
+            json!({ "id": "ez-4", "error": { "code": "cursor_expired" } }),
+            json!({ "id": "ez-5", "result": { "records": [outcome(1, "partial"), outcome(2, "pass")], "next": null,
+                "cut_cursor": "e1:cut:5" } }),
+            json!({ "id": "ez-6", "result": { "stream": "s1" } }),
+            json!({ "method": "event", "params": { "stream": "s1", "seq": 1, "board_id": "b1", "topic": "telemetry.outcome",
+                "op": "upsert", "revision": 9, "grant_epoch": 1, "record": outcome(2, "pass") } }),
+            json!({ "method": "ui.event", "params": { "event": "refresh" } }),
+            json!({ "method": "gap", "params": { "stream": "s1" } }),
+            json!({ "id": "ez-9", "result": { "records": [outcome(1, "partial"), outcome(2, "pass")], "next": null } }),
+            json!({ "method": "ui.event", "params": { "event": "refresh" } }),
+            json!({ "method": "gap", "params": { "stream": "s1" } }),
+            json!({ "id": "ez-11", "error": { "code": "unavailable" } }),
+            json!({ "method": "ui.event", "params": { "event": "refresh" } }),
+        ];
+        let input: String = host.iter().map(|m| format!("{m}\n")).collect();
+        let mut out = Vec::new();
+        run_transport("ento.zon", "token", None, None, &mut BufReader::new(input.as_bytes()), &mut out)?;
+
+        let sent = out
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .map(serde_json::from_slice::<Value>)
+            .collect::<Result<Vec<_>, _>>()?;
+        let params = |method: &str| -> Vec<Value> {
+            sent.iter().filter(|m| m["method"] == method).map(|m| m["params"].clone()).collect()
+        };
+        let pages: Vec<Value> = params("snapshot").iter().map(|p| p["page"].clone()).collect();
+        assert_eq!(pages, [Value::Null, json!("p2"), Value::Null, Value::Null, Value::Null]);
+        let cursors: Vec<Value> = params("subscribe").iter().map(|p| p["cursor"].clone()).collect();
+        assert_eq!(cursors, [json!("e1:cut:0"), json!("e1:cut:5")]);
+
+        let posts = params("ui.panel.post");
+        assert_eq!(posts[0]["message"]["type"], "started");
+        let panels = &posts[1..];
+        for panel in &panels[..2] {
+            let summary = &panel["message"]["summary"];
+            assert_eq!(summary["verdict"], "pass");
+            assert_eq!(summary["check_pass_count"], 2);
+            assert_eq!(summary["unique_events"], 1);
+            assert_eq!(panel["message"]["validation"]["coverage_complete"], true);
+        }
+        assert_eq!(panels[2]["message"]["validation"]["coverage_complete"], false);
+        // Once the host is quiet, the open dashboard is sent again without being asked, and so is the pill.
+        assert_eq!(panels.len(), 4);
+        assert_eq!(panels[3]["message"]["phase"], "live");
+        assert_eq!(panels[3]["message"]["boards"], json!([{ "id": "b1", "name": "demo" }]));
+        let pills = params("ui.slot.update");
+        assert_eq!(pills.len(), 1);
+        assert_eq!(pills[0]["slot_id"], "status-pill");
+        assert_eq!(pills[0]["descriptor"]["text"], "Ento-zon · 1 warning");
+        Ok(())
+    }
 }

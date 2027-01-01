@@ -52,7 +52,9 @@ See [specs/](specs/README.md) for the v2 native add-on specification and synthet
 
 ## Embedded Dashboard UI
 
-`ui/` (`index.html`, `style.css`, `app.js`) provides a static dashboard panel with a strict Content Security Policy (`default-src 'none'; img-src data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none';`), covering the Coverage Matrix, Sensitivity Bounds, Drift Flags, Cohort Economics, user-confirmed Verdict & Tag recording, and Advice Overrides vs Outcomes. Styles bind to Entomatica's `--ea-*` theme variables.
+`ui/` (`index.html`, `style.css`, `app.js`) provides a static dashboard panel with a strict Content Security Policy (`default-src 'none'; img-src data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none';`), showing what is arriving now, coverage and results for each provider, model and effort, the range that ungraded tasks leave open, warnings about missing data, and user-confirmed verdicts. It updates by itself while it is open. Its history comes from Entomatica's own measurement records each time the add-on starts, so it is empty until you turn measurement on.
+
+With `ui.slots` granted, a pill in the board's top bar shows the share of usage readings that have token counts and how many warnings there are. Click it to open the dashboard. Styles bind to Entomatica's `--ea-*` theme variables.
 
 ## Verification
 

@@ -242,6 +242,25 @@ impl BusSession {
         Ok(json!({ "id": id, "method": "subscribe", "params": params }))
     }
 
+    /// Asks for one page of a board's records. `page` is the token the previous page returned.
+    pub fn snapshot_request(
+        &self,
+        id: &str,
+        board_id: &str,
+        topic: &str,
+        page: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        self.require_grant(topic)?;
+        if board_id.is_empty() {
+            return Err(CoreError::Malformed("missing_board_id".to_owned()));
+        }
+        Ok(json!({
+            "id": id,
+            "method": "snapshot",
+            "params": { "board_id": board_id, "topic": topic, "page": page, "limit": 200 }
+        }))
+    }
+
     pub fn ack_request(&self, id: &str, stream: &str, seq: u64) -> Result<Value, CoreError> {
         self.ensure_active()?;
         if stream.is_empty() || seq > MAX_COUNT {

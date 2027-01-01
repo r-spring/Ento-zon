@@ -1,6 +1,7 @@
 //! Ento-zon standalone CLI and native Entomatica Add-on Protocol v2 binary.
 
 mod addon;
+mod dashboard;
 mod io_util;
 
 use addon::AddonOptions;

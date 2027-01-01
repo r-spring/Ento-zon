@@ -65,6 +65,7 @@ struct CallKey {
 #[derive(Clone, Debug)]
 struct UsageRecord {
     call_key: Option<CallKey>,
+    run_id: Option<String>,
     input: Option<u64>,
     cache_read: Option<u64>,
     cache_write: Option<u64>,
@@ -78,16 +79,62 @@ enum StoredPayload {
     Deleted,
     Lifecycle { elapsed_ms: Option<u64> },
     Shape,
-    Model { served_effort: Option<String> },
+    Model { run_id: String, config: Config, has_served_model: bool, served_effort: Option<String> },
     Usage(UsageRecord),
     Outcome { verdict: Verdict, check_pass_count: u64 },
 }
 
 #[derive(Clone, Debug)]
 struct StoredEvent {
+    task_id: Option<String>,
     revision: u64,
     digest: [u8; 32],
     payload: StoredPayload,
+}
+
+/// What a run was set to. The model is the served one if the provider says it.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Config {
+    pub provider: String,
+    pub model: String,
+    pub effort: String,
+}
+
+/// Counts for one configuration. Results cover only the tasks that used no other configuration.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ConfigCounts {
+    pub readings: u64,
+    pub metered: u64,
+    pub runs: u64,
+    pub served: u64,
+    pub tasks: u64,
+    pub accepted: u64,
+    pub failed: u64,
+    pub fresh: u64,
+    /// Readings of those tasks with no usable figure. `fresh` is a part while there are any.
+    pub fresh_unknown: u64,
+}
+
+/// What a board's records say, counted by configuration.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Report {
+    pub configs: BTreeMap<Config, ConfigCounts>,
+    pub readings: u64,
+    pub metered: u64,
+    pub mixed_tasks: u64,
+    pub unplaced_readings: u64,
+    /// Task starts that could have been measured, if the user lets them be counted.
+    pub eligible_starts: Option<u64>,
+    pub observed_starts: u64,
+    pub gaps: BTreeMap<String, u64>,
+    pub unreviewed: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug)]
+enum Meta {
+    Coverage { eligible: Option<u64>, observed: u64 },
+    Gap(String),
+    Version { label: String, is_reviewed: bool },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,6 +198,7 @@ pub(crate) fn check_usage_math(
 pub struct Ledger {
     events: BTreeMap<EventKey, StoredEvent>,
     quarantined: BTreeSet<EventKey>,
+    meta: BTreeMap<EventKey, (u64, Meta)>,
     validation: FrameValidation,
     gap_seen: bool,
 }
@@ -159,6 +207,12 @@ impl Ledger {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// How many records were new to the ledger.
+    #[must_use]
+    pub fn accepted(&self) -> u64 {
+        self.validation.accepted
     }
 
     pub fn reset(&mut self) {
@@ -209,7 +263,7 @@ impl Ledger {
         if let Some(kind) = env.payload.get("kind").and_then(Value::as_str)
             && matches!(kind, "coverage" | "gap" | "version")
         {
-            self.handle_meta(kind);
+            self.handle_meta(kind, Some(&env));
             return;
         }
 
@@ -296,6 +350,7 @@ impl Ledger {
             self.events.insert(
                 key,
                 StoredEvent {
+                    task_id: env.task_id.map(str::to_owned),
                     revision,
                     digest,
                     payload: parsed,
@@ -327,6 +382,7 @@ impl Ledger {
         self.events.insert(
             key,
             StoredEvent {
+                task_id: env.task_id.map(str::to_owned),
                 revision,
                 digest,
                 payload: parsed,
@@ -371,6 +427,7 @@ impl Ledger {
                 }
                 StoredPayload::Model {
                     served_effort: effort,
+                    ..
                 } => {
                     if let Some(eff) = effort {
                         match &served_effort {
@@ -486,6 +543,110 @@ impl Ledger {
         }
     }
 
+    /// Counts by configuration for one board, or for all of them.
+    #[must_use]
+    pub fn report(&self, scope: Option<&str>) -> Report {
+        let mut out = Report::default();
+        let here = |key: &EventKey| scope.is_none_or(|s| s == key.scope);
+        let mut runs: BTreeMap<(&str, &str), &Config> = BTreeMap::new();
+        let mut tasks: BTreeMap<(&str, &str), BTreeSet<&Config>> = BTreeMap::new();
+        let mut verdicts: BTreeMap<(&str, &str), Verdict> = BTreeMap::new();
+
+        for (key, event) in self.events.iter().filter(|(key, _)| here(key)) {
+            let task = event.task_id.as_deref().map(|t| (key.scope.as_str(), t));
+            match &event.payload {
+                StoredPayload::Model { run_id, config, has_served_model, .. } => {
+                    runs.insert((&key.scope, run_id), config);
+                    if let Some(task) = task {
+                        tasks.entry(task).or_default().insert(config);
+                    }
+                    let counts = out.configs.entry(config.clone()).or_default();
+                    counts.runs = counts.runs.saturating_add(1);
+                    counts.served = counts.served.saturating_add(u64::from(*has_served_model));
+                }
+                StoredPayload::Outcome { verdict, .. } => {
+                    if let Some(task) = task {
+                        verdicts.insert(task, *verdict);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for (task, configs) in &tasks {
+            let mut all = configs.iter();
+            let (Some(config), None) = (all.next(), all.next()) else {
+                out.mixed_tasks = out.mixed_tasks.saturating_add(1);
+                continue;
+            };
+            let counts = out.configs.entry((*config).clone()).or_default();
+            match verdicts.get(task) {
+                Some(Verdict::Withdrawn) => continue,
+                Some(Verdict::Pass | Verdict::PassAfterRework) => {
+                    counts.accepted = counts.accepted.saturating_add(1);
+                }
+                Some(Verdict::Partial | Verdict::Rejected) => {
+                    counts.failed = counts.failed.saturating_add(1);
+                }
+                Some(Verdict::Unreviewed) | None => {}
+            }
+            counts.tasks = counts.tasks.saturating_add(1);
+        }
+
+        for (key, event) in self.events.iter().filter(|(key, _)| here(key)) {
+            let StoredPayload::Usage(usage) = &event.payload else {
+                continue;
+            };
+            let metered = u64::from(usage.input.is_some() && usage.output.is_some());
+            out.readings = out.readings.saturating_add(1);
+            out.metered = out.metered.saturating_add(metered);
+            let run = usage.run_id.as_deref().and_then(|r| runs.get(&(key.scope.as_str(), r)));
+            let Some(config) = run else {
+                out.unplaced_readings = out.unplaced_readings.saturating_add(1);
+                continue;
+            };
+            let counts = out.configs.entry((*config).clone()).or_default();
+            counts.readings = counts.readings.saturating_add(1);
+            counts.metered = counts.metered.saturating_add(metered);
+
+            let task = event.task_id.as_deref().map(|t| (key.scope.as_str(), t));
+            let is_counted = task.is_some_and(|t| {
+                tasks.get(&t).is_some_and(|c| c.len() == 1) && verdicts.get(&t) != Some(&Verdict::Withdrawn)
+            });
+            if is_counted {
+                let fresh = match (usage.input, usage.cache_read, usage.output) {
+                    (Some(i), Some(c), Some(o)) => i.checked_sub(c).and_then(|n| n.checked_add(o)),
+                    _ => None,
+                };
+                match fresh.and_then(|n| counts.fresh.checked_add(n)) {
+                    Some(sum) => counts.fresh = sum,
+                    None => counts.fresh_unknown = counts.fresh_unknown.saturating_add(1),
+                }
+            }
+        }
+
+        for (_, (_, meta)) in self.meta.iter().filter(|(key, _)| here(key)) {
+            match meta {
+                Meta::Coverage { eligible, observed } => {
+                    if let Some(n) = eligible {
+                        out.eligible_starts = Some(out.eligible_starts.unwrap_or(0).saturating_add(*n));
+                        out.observed_starts = out.observed_starts.saturating_add(*observed);
+                    }
+                }
+                Meta::Gap(reason) => {
+                    let n = out.gaps.entry(reason.clone()).or_default();
+                    *n = n.saturating_add(1);
+                }
+                Meta::Version { label, is_reviewed } => {
+                    if !is_reviewed {
+                        out.unreviewed.insert(label.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     #[must_use]
     pub fn validate_report(&self) -> FrameValidation {
         self.summarize().validation
@@ -495,7 +656,7 @@ impl Ledger {
         if let Some(kind) = root.get("kind").and_then(Value::as_str)
             && matches!(kind, "coverage" | "gap" | "version")
         {
-            self.handle_meta(kind);
+            self.handle_meta(kind, None);
             return true;
         }
         if let Some(method) = root.get("method").and_then(Value::as_str) {
@@ -514,7 +675,28 @@ impl Ledger {
         false
     }
 
-    fn handle_meta(&mut self, kind: &str) {
+    /// The newest revision counts. Old ones may be gone, since the host deletes days that expired.
+    fn handle_meta(&mut self, kind: &str, env: Option<&Envelope<'_>>) {
+        if let Some(env) = env
+            && let Some(event_id) = env.event_id
+        {
+            let key = EventKey {
+                scope: env.scope.to_owned(),
+                grant_epoch: env.grant_epoch,
+                event_id: event_id.to_owned(),
+            };
+            let revision = env.revision.unwrap_or(1);
+            if self.meta.get(&key).is_some_and(|(known, _)| *known >= revision) {
+                self.validation.duplicates = self.validation.duplicates.saturating_add(1);
+                return;
+            }
+            if self.meta.len() >= MAX_ACTIVE_RECORDS && !self.meta.contains_key(&key) {
+                self.validation.rejected = self.validation.rejected.saturating_add(1);
+                self.push_reason("record_limit_exceeded");
+                return;
+            }
+            self.meta.insert(key, (revision, parse_meta(kind, env.payload)));
+        }
         if kind == "gap" {
             self.gap_seen = true;
             self.push_reason("gap_record");
@@ -578,11 +760,12 @@ fn extract_envelope(root: &Value) -> Option<Envelope<'_>> {
         .get("event_id")
         .and_then(Value::as_str)
         .or_else(|| payload.get("event_id").and_then(Value::as_str));
-    let revision = params
+    // The record's own revision comes first: the host's `params.revision` counts every event on the board.
+    let revision = outer
         .get("revision")
         .and_then(Value::as_u64)
-        .or_else(|| outer.get("revision").and_then(Value::as_u64))
-        .or_else(|| payload.get("revision").and_then(Value::as_u64));
+        .or_else(|| payload.get("revision").and_then(Value::as_u64))
+        .or_else(|| params.get("revision").and_then(Value::as_u64));
     let task_id = outer
         .get("task_id")
         .and_then(Value::as_str)
@@ -598,6 +781,29 @@ fn extract_envelope(root: &Value) -> Option<Envelope<'_>> {
         task_id,
         payload,
     })
+}
+
+fn parse_meta(kind: &str, payload: &Value) -> Meta {
+    let text = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or("unknown");
+    let count = |key: &str| payload.get(key).and_then(Value::as_u64).filter(|n| *n <= MAX_COUNT);
+    match kind {
+        "coverage" => Meta::Coverage {
+            eligible: count("eligible_starts"),
+            observed: count("observed_starts").unwrap_or(0),
+        },
+        "version" => {
+            let parts = payload.get("version").and_then(Value::as_array);
+            let version = parts.map_or_else(
+                || "(no version)".to_owned(),
+                |p| p.iter().map(Value::to_string).collect::<Vec<_>>().join("."),
+            );
+            Meta::Version {
+                label: format!("{} {version}", text("provider")),
+                is_reviewed: payload.get("is_reviewed").and_then(Value::as_bool).unwrap_or(false),
+            }
+        }
+        _ => Meta::Gap(text("reason").to_owned()),
+    }
 }
 
 fn parse_payload(
@@ -657,7 +863,19 @@ fn parse_payload(
                 None | Some(Value::Null) => None,
                 Some(v) => Some(v.as_str().ok_or("invalid_served_effort")?.to_owned()),
             };
-            Ok(StoredPayload::Model { served_effort })
+            let text = |name: &str| payload.get(name).and_then(Value::as_str).filter(|s| !s.is_empty());
+            let served_model = text("served_model");
+            let config = Config {
+                provider: text("provider").unwrap_or("unknown").to_owned(),
+                model: served_model.or_else(|| text("requested_model")).unwrap_or("unknown").to_owned(),
+                effort: text("requested_effort").unwrap_or("unknown").to_owned(),
+            };
+            Ok(StoredPayload::Model {
+                run_id: text("run_id").unwrap_or_default().to_owned(),
+                config,
+                has_served_model: served_model.is_some(),
+                served_effort,
+            })
         }
         Topic::Usage => {
             let input = parse_metric_opt(payload, "input")?;
@@ -711,6 +929,7 @@ fn parse_payload(
 
             Ok(StoredPayload::Usage(UsageRecord {
                 call_key,
+                run_id: payload.get("run_id").and_then(Value::as_str).map(str::to_owned),
                 input,
                 cache_read,
                 cache_write,
@@ -938,11 +1157,55 @@ mod tests {
         assert_eq!(summary.validation.rejected, 1);
         assert!(!summary.validation.coverage_complete);
 
+        // The host's outer revision counts the board's events, so it is not the record's.
         let mut v2 = Ledger::new();
-        v2.ingest_bytes(b"{\"method\":\"event\",\"params\":{\"board_id\":\"b1\",\"grant_epoch\":2,\"topic\":\"telemetry.lifecycle\",\"op\":\"upsert\",\"revision\":1,\"record\":{\"task_id\":\"t1\",\"event_id\":\"e1\",\"revision\":1,\"record\":{\"state\":\"done\",\"elapsed_ms\":500}}}}\n");
+        v2.ingest_bytes(b"{\"method\":\"event\",\"params\":{\"board_id\":\"b1\",\"grant_epoch\":2,\"topic\":\"telemetry.lifecycle\",\"op\":\"upsert\",\"revision\":7,\"record\":{\"task_id\":\"t1\",\"event_id\":\"e1\",\"revision\":1,\"record\":{\"state\":\"done\",\"elapsed_ms\":500}}}}\n");
         let s2 = v2.summarize();
         assert_eq!(s2.unique_events, 1);
         assert_eq!(s2.task_elapsed_ms, Some(500));
         assert!(s2.validation.coverage_complete);
+    }
+
+    #[test]
+    fn report_keeps_configurations_apart() {
+        let mut ledger = Ledger::new();
+        let mut send = |topic: &str, task: &str, event: &str, record: &Value| {
+            let frame = json!({ "method": "event", "params": { "board_id": "b1", "topic": topic, "record":
+                { "task_id": task, "event_id": event, "revision": 1, "record": record } } });
+            ledger.ingest_line(frame.to_string().as_bytes());
+        };
+        let model = |run: &str, name: &str| json!({ "run_id": run, "provider": "codex", "served_model": name, "requested_effort": "high" });
+        let known = |n: u64| json!({ "value": n, "unit": "tokens", "method": "reported" });
+        let usage = |run: &str| json!({ "run_id": run, "input": known(100), "cache_read": known(70), "output": known(20) });
+        // t1 passes, t2 fails, t3 used two models, and t4 is withdrawn.
+        for (task, run, name) in [("t1", "r1", "a"), ("t2", "r2", "a"), ("t3", "r3", "a"), ("t3", "r4", "b"), ("t4", "r5", "a")] {
+            send("telemetry.model", task, &format!("m{run}"), &model(run, name));
+            send("telemetry.usage", task, &format!("u{run}"), &usage(run));
+        }
+        send("telemetry.usage", "t2", "blank", &json!({ "run_id": "r2", "input": null, "output": null }));
+        send("telemetry.usage", "t2", "lost", &usage("never-seen"));
+        for (task, verdict) in [("t1", "pass"), ("t2", "rejected"), ("t3", "pass"), ("t4", "withdrawn")] {
+            send("telemetry.outcome", task, &format!("o{task}"), &json!({ "verdict": verdict }));
+        }
+        send("telemetry.usage", "t0", "cov", &json!({ "kind": "coverage", "eligible_starts": 5, "observed_starts": 4 }));
+        send("telemetry.usage", "t1", "gap", &json!({ "kind": "gap", "reason": "reset" }));
+        send("telemetry.usage", "t1", "gap", &json!({ "kind": "gap", "reason": "reset" }));
+        send("telemetry.usage", "t1", "ver", &json!({ "kind": "version", "provider": "codex", "version": [0, 190, 0], "is_reviewed": false }));
+
+        let report = ledger.report(Some("b1"));
+        let counts = |name: &str| {
+            let config = Config { provider: "codex".to_owned(), model: name.to_owned(), effort: "high".to_owned() };
+            report.configs.get(&config).cloned().unwrap_or_default()
+        };
+        let a = counts("a");
+        assert_eq!((a.runs, a.readings, a.metered), (4, 5, 4));
+        assert_eq!((a.tasks, a.accepted, a.failed), (2, 1, 1));
+        assert_eq!((a.fresh, a.fresh_unknown), (100, 1));
+        assert_eq!((counts("b").readings, counts("b").tasks), (1, 0));
+        assert_eq!((report.readings, report.unplaced_readings, report.mixed_tasks), (7, 1, 1));
+        assert_eq!((report.eligible_starts, report.observed_starts), (Some(5), 4));
+        assert_eq!(report.gaps.get("reset"), Some(&1));
+        assert!(report.unreviewed.contains("codex 0.190.0"));
+        assert_eq!(ledger.report(Some("b2")), Report::default());
     }
 }
