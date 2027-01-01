@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_ACTIVE_RECORDS: usize = 4_096;
+const MAX_ACTIVE_RECORDS: usize = 65_536;
 const MAX_REASONS: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -209,10 +209,10 @@ impl Ledger {
         Self::default()
     }
 
-    /// How many records were new to the ledger.
+    /// The running counts. `coverage_complete` is only worked out by `validate_report`.
     #[must_use]
-    pub fn accepted(&self) -> u64 {
-        self.validation.accepted
+    pub fn validation(&self) -> &FrameValidation {
+        &self.validation
     }
 
     pub fn reset(&mut self) {

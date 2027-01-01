@@ -51,7 +51,7 @@ Use unsigned 64-bit counters with checked arithmetic. For JSON interoperability,
 2. Key a record by scope, epoch and event ID. First revision must be 1 unless explicitly loading a snapshot. An identical typed payload at the same revision is a duplicate. A conflicting payload at the same revision quarantines that identity. A lower revision cannot overwrite the latest value.
 3. For a contiguous correction, remove the old contribution and apply the new one as one transition. A skipped revision flags a gap until recovery. If subtraction, validation or addition fails, retain the prior valid state and mark the aggregate ineligible.
 4. Keep run totals, per-call deltas and parent-inclusive totals in separate ledgers. Only the nonoverlapping path selected in 03 contributes to cost. Track per-metric observed, unknown, duplicate and excluded counts. Preserve enough lineage to explain the choice locally.
-5. Proposed memory guard for the first pilot is 4,096 unique active records or 32 MiB of state, whichever comes first. Confirm actual allocation under the sandbox. Never silently sample or evict. On exhaustion emit incomplete coverage, withhold ACK for the unprocessed record and stop. Partition completed roots only at explicit boundaries.
+5. The memory guard is 65,536 unique active records. Measured on Windows with 64,000 records: 65 MiB peak for the whole program, 1.4 s to load and 125 ms per live update with the dashboard open. Never silently sample or evict. On exhaustion emit incomplete coverage, withhold ACK for the unprocessed record and stop. Partition completed roots only at explicit boundaries.
 
 ## E5 · Host connection and storage
 

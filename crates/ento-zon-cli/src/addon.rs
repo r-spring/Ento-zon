@@ -95,7 +95,7 @@ impl Runtime {
     }
 
     fn warnings(&self, report: &Report) -> Vec<Value> {
-        dashboard::warnings(report, &self.ledger.validate_report(), self.last_error.as_deref())
+        dashboard::warnings(report, self.ledger.validation(), self.last_error.as_deref())
     }
 
     fn granted_topics(&self) -> Vec<&'static str> {
@@ -323,6 +323,7 @@ fn sync_step(
     let Some(step) = runtime.sync.front().cloned() else {
         runtime.sync_id = None;
         runtime.phase = "live";
+        runtime.needs_publish = true;
         return Ok(());
     };
     let req_id = runtime.next_req_id();
@@ -386,7 +387,6 @@ fn handle_sync_reply(
         next_page = result.get("next").and_then(Value::as_str);
     }
 
-    runtime.needs_publish = true;
     if next_page.is_none() {
         runtime.sync.pop_front();
     }
@@ -568,9 +568,9 @@ fn handle_event(
         runtime.dropped = runtime.dropped.saturating_add(1);
         return Ok(());
     }
-    let known = runtime.ledger.accepted();
+    let known = runtime.ledger.validation().accepted;
     runtime.ledger.ingest_line(raw_frame);
-    let is_new = runtime.ledger.accepted() > known;
+    let is_new = runtime.ledger.validation().accepted > known;
     let board_id = params
         .get("board_id")
         .and_then(Value::as_str)
