@@ -6,10 +6,10 @@ Ento-zon studies which model and effort level can reliably complete a given type
 
 ## Install as an Entomatica v2 Add-on
 
-Download `ento-zon-addon-v0.1.0.zip` from the latest GitHub Release, extract it, and install it with Entomatica:
+Download `ento-zon-addon-v0.2.0.zip` from the latest GitHub Release, extract it, and install it with Entomatica 0.36.0 or newer (with an older one, records can count twice):
 
 ```sh
-unzip ento-zon-addon-v0.1.0.zip -d ento-zon-addon
+unzip ento-zon-addon-v0.2.0.zip -d ento-zon-addon
 entomatica addons install ./ento-zon-addon
 entomatica addons enable ento.zon --grant telemetry.lifecycle --grant telemetry.model --grant telemetry.usage --grant telemetry.outcome
 entomatica addons start ento.zon
@@ -22,7 +22,7 @@ Privacy & capability model:
 
 ## Standalone CLI Quickstart
 
-Download `ento-zon-v0.1.0-windows-x64.zip` or `ento-zon-v0.1.0-linux-x64.tar.gz` (no editor, board, or provider login required):
+Download `ento-zon-v0.2.0-windows-x64.zip` or `ento-zon-v0.2.0-linux-x64.tar.gz` (no editor, board, or provider login required):
 
 ```sh
 ento-zon version --json

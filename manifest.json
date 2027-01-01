@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "ento.zon",
   "name": "Ento-zon",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Measurement validation, pre-execution difficulty rubric, model selection advisor, and Optimize Plan engine.",
   "publisher": { "name": "Ento-zon", "ed25519": null },
   "mode": "hybrid",
