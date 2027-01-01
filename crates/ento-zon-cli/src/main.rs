@@ -30,6 +30,10 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> u8 {
     let Some(cmd) = args.first().map(String::as_str) else {
+        // Entomatica starts a managed add-on without arguments and names its bus in the environment.
+        if std::env::var_os("ENTOMATICA_ADDON_BUS").is_some_and(|bus| !bus.is_empty()) {
+            return cmd_addon(&[]);
+        }
         io_util::write_stderr_line(
             "usage: ento-zon <version|validate|summarize|replay|eligibility|classify|recommend|plan|addon|purge> ...",
         );
